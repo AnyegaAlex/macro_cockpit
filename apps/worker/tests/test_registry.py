@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.ingest.registry import Registry, load_registry, sync_registry
+
+MANIFEST = Path(__file__).resolve().parents[3] / "packages" / "series-registry" / "series.json"
+
+
+def test_shipped_manifest_is_valid() -> None:
+    registry = load_registry(MANIFEST)
+    codes = {s.source_code for s in registry.series_for_source("fred")}
+    assert codes == {"DGS2", "DGS10", "T10YIE", "PAYEMS", "CPILFESL"}
+
+
+def _base() -> dict[str, object]:
+    return {
+        "version": 1,
+        "sources": [
+            {"source_id": "fred", "name": "F", "api_endpoint": "https://x", "rate_limit_per_min": 1}
+        ],
+        "series": [],
+    }
+
+
+def _series(series_id: str, code: str, source_id: str = "fred") -> dict[str, object]:
+    return {
+        "series_id": series_id,
+        "source_id": source_id,
+        "source_code": code,
+        "name": "n",
+        "unit": "u",
+        "frequency": "D",
+        "seasonal_adj": "NSA",
+        "geography": "US",
+        "category": "c",
+    }
+
+
+def test_rejects_duplicate_series_id() -> None:
+    body = {**_base(), "series": [_series("fred.A", "A"), _series("fred.A", "B")]}
+    with pytest.raises(ValidationError, match="duplicate series_id"):
+        Registry.model_validate(body)
+
+
+def test_rejects_duplicate_source_code() -> None:
+    body = {**_base(), "series": [_series("fred.A", "A"), _series("fred.B", "A")]}
+    with pytest.raises(ValidationError, match="duplicate"):
+        Registry.model_validate(body)
+
+
+def test_rejects_unknown_source() -> None:
+    body = {**_base(), "series": [_series("bis.A", "A", source_id="bis")]}
+    with pytest.raises(ValidationError, match="unknown source"):
+        Registry.model_validate(body)
+
+
+def test_rejects_malformed_series_id() -> None:
+    body = {**_base(), "series": [_series("DGS10", "DGS10")]}
+    with pytest.raises(ValidationError):
+        Registry.model_validate(body)
+
+
+async def test_sync_registry_is_idempotent_and_updates_metadata(engine: AsyncEngine) -> None:
+    registry = load_registry(MANIFEST)
+    for _ in range(2):
+        async with engine.begin() as conn:
+            await sync_registry(conn, registry)
+    async with engine.connect() as conn:
+        count = (await conn.execute(text("SELECT count(*) FROM series"))).scalar_one()
+        source_count = (await conn.execute(text("SELECT count(*) FROM source"))).scalar_one()
+    assert (count, source_count) == (5, 1)

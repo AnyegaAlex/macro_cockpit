@@ -1,0 +1,25 @@
+name: migrate
+
+# Manual and gated: configure required reviewers on the "production" environment.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Alembic revision to migrate to
+        default: head
+        required: true
+
+jobs:
+  migrate:
+    runs-on: ubuntu-24.04
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e "packages/mc-runtime[testing]"
+      - name: Upgrade
+        env:
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+        run: alembic -c infra/migrations/alembic.ini upgrade "${{ inputs.target }}"

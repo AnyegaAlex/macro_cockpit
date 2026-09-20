@@ -1,0 +1,33 @@
+name: restore-drill
+
+# Restores the newest nightly backup into a scratch Neon branch and checks the manifest digest.
+# The scratch database is wiped on every run. Never point RESTORE_DATABASE_URL at production.
+# The age private key is stored as a GitHub secret for this job. Remove the schedule and run the
+# drill by hand if that is not acceptable. See docs/runbook/README.md, procedure 4.
+on:
+  schedule:
+    - cron: "0 5 2 * *"
+  workflow_dispatch:
+
+jobs:
+  drill:
+    runs-on: ubuntu-24.04
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install postgresql-client-16 and age
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-16 age
+      - name: Restore and verify
+        env:
+          RESTORE_DATABASE_URL: ${{ secrets.RESTORE_DATABASE_URL }}
+          RESTORE_CONFIRM_DESTROY: "yes"
+          AGE_IDENTITY: ${{ secrets.AGE_IDENTITY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$AGE_IDENTITY" > "$RUNNER_TEMP/age-identity.txt"
+          AGE_IDENTITY_FILE="$RUNNER_TEMP/age-identity.txt" scripts/ops/restore-drill.sh nightly
+          rm -f "$RUNNER_TEMP/age-identity.txt"

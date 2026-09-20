@@ -1,0 +1,10 @@
+{
+  "_note": "Synthetic fixture in the FRED observations response format. Not recorded from the live API.",
+  "count": 3,
+  "offset": 0,
+  "limit": 2,
+  "observations": [
+    {"realtime_start": "2024-01-03", "realtime_end": "9999-12-31", "date": "2024-01-02", "value": "3.95"},
+    {"realtime_start": "2024-01-04", "realtime_end": "9999-12-31", "date": "2024-01-03", "value": "3.91"}
+  ]
+}

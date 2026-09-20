@@ -1,0 +1,41 @@
+name: backup
+
+on:
+  schedule:
+    - cron: "0 3 * * *"   # nightly
+    - cron: "0 4 * * 0"   # weekly, Sunday
+    - cron: "30 4 1 * *"  # monthly, first day
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: nightly, weekly, or monthly
+        default: nightly
+        required: true
+
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install postgresql-client-16 and age
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-16 age
+      - name: Choose backup kind
+        id: kind
+        run: |
+          case "${{ github.event.schedule }}" in
+            "0 4 * * 0") kind=weekly ;;
+            "30 4 1 * *") kind=monthly ;;
+            "") kind="${{ inputs.kind }}" ;;
+            *) kind=nightly ;;
+          esac
+          echo "kind=${kind}" >> "$GITHUB_OUTPUT"
+      - name: Back up
+        env:
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+          AGE_RECIPIENT: ${{ secrets.AGE_RECIPIENT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: scripts/ops/backup.sh "${{ steps.kind.outputs.kind }}"

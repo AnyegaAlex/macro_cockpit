@@ -1,0 +1,31 @@
+"""Worker settings, read from environment variables."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.sources.fred import DEFAULT_BASE_URL
+
+_DEFAULT_REGISTRY = (
+    Path(__file__).resolve().parents[4] / "packages" / "series-registry" / "series.json"
+)
+
+
+class WorkerSettings(BaseSettings):
+    """Environment configuration for the ingestion worker."""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    database_url: str
+    environment: Literal["development", "test", "production"] = "development"
+    log_level: str = "INFO"
+    sentry_dsn: str | None = None
+    release: str | None = None
+    fred_api_key: str | None = None
+    fred_base_url: str = DEFAULT_BASE_URL
+    series_registry_path: Path = _DEFAULT_REGISTRY
+    neon_storage_limit_bytes: int = Field(default=536_870_912, gt=0)

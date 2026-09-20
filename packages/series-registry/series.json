@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "source_id": "fred",
+      "name": "Federal Reserve Economic Data (ALFRED vintages)",
+      "api_endpoint": "https://api.stlouisfed.org/fred",
+      "rate_limit_per_min": 120
+    }
+  ],
+  "series": [
+    {
+      "series_id": "fred.DGS2",
+      "source_id": "fred",
+      "source_code": "DGS2",
+      "name": "Market Yield on U.S. Treasury Securities at 2-Year Constant Maturity, Quoted on an Investment Basis",
+      "unit": "percent",
+      "frequency": "D",
+      "seasonal_adj": "NSA",
+      "geography": "US",
+      "category": "rates",
+      "is_active": true
+    },
+    {
+      "series_id": "fred.DGS10",
+      "source_id": "fred",
+      "source_code": "DGS10",
+      "name": "Market Yield on U.S. Treasury Securities at 10-Year Constant Maturity, Quoted on an Investment Basis",
+      "unit": "percent",
+      "frequency": "D",
+      "seasonal_adj": "NSA",
+      "geography": "US",
+      "category": "rates",
+      "is_active": true
+    },
+    {
+      "series_id": "fred.T10YIE",
+      "source_id": "fred",
+      "source_code": "T10YIE",
+      "name": "10-Year Breakeven Inflation Rate",
+      "unit": "percent",
+      "frequency": "D",
+      "seasonal_adj": "NSA",
+      "geography": "US",
+      "category": "inflation_expectations",
+      "is_active": true
+    },
+    {
+      "series_id": "fred.PAYEMS",
+      "source_id": "fred",
+      "source_code": "PAYEMS",
+      "name": "All Employees, Total Nonfarm",
+      "unit": "thousands_of_persons",
+      "frequency": "M",
+      "seasonal_adj": "SA",
+      "geography": "US",
+      "category": "labor",
+      "is_active": true
+    },
+    {
+      "series_id": "fred.CPILFESL",
+      "source_id": "fred",
+      "source_code": "CPILFESL",
+      "name": "Consumer Price Index for All Urban Consumers: All Items Less Food and Energy in U.S. City Average",
+      "unit": "index_1982_1984_100",
+      "frequency": "M",
+      "seasonal_adj": "SA",
+      "geography": "US",
+      "category": "inflation",
+      "is_active": true
+    }
+  ]
+}
