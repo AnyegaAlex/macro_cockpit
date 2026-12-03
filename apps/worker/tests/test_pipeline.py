@@ -60,7 +60,49 @@ def _handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             400, json={"error_message": "Bad Request. The series does not exist."}
         )
-    return httpx.Response(200, json=load_fixture(FIXTURE_BY_CODE[code]))
+
+    fixture = load_fixture(FIXTURE_BY_CODE[code])
+    return _handler_for_fixture(request, fixture)
+
+
+def _handler_for_fixture(
+    request: httpx.Request, fixture: dict[str, object]
+) -> httpx.Response:
+    if request.url.path.endswith("/series/vintagedates"):
+        observations = fixture["observations"]
+        vintage_dates = sorted({row["realtime_start"] for row in observations})
+        return httpx.Response(
+            200,
+            json={
+                "count": len(vintage_dates),
+                "offset": int(request.url.params.get("offset", "0")),
+                "limit": int(request.url.params.get("limit", "10000")),
+                "vintage_dates": vintage_dates,
+            },
+        )
+
+    code = request.url.params["series_id"]
+    requested_dates = request.url.params["vintage_dates"].split(",")
+    rows_by_date: dict[str, dict[str, str]] = {}
+    for observation in fixture["observations"]:
+        vintage_date = observation["realtime_start"]
+        if vintage_date not in requested_dates:
+            continue
+        row = rows_by_date.setdefault(observation["date"], {"date": observation["date"]})
+        row[f"{code}_{vintage_date.replace('-', '')}"] = observation["value"]
+
+    rows = [rows_by_date[key] for key in sorted(rows_by_date)]
+    offset = int(request.url.params.get("offset", "0"))
+    limit = int(request.url.params.get("limit", "100000"))
+    return httpx.Response(
+        200,
+        json={
+            "count": len(rows),
+            "offset": offset,
+            "limit": limit,
+            "observations": rows[offset : offset + limit],
+        },
+    )
 
 
 def _source(make_client: Factory, handler: Callable[[httpx.Request], httpx.Response]) -> FredSource:
@@ -177,7 +219,7 @@ async def test_changed_value_under_an_existing_vintage_fails_loudly(
     def changed(request: httpx.Request) -> httpx.Response:
         body = load_fixture("payems_vintages.json")
         body["observations"][0]["value"] = "999999"
-        return httpx.Response(200, json=body)
+        return _handler_for_fixture(request, body)
 
     summary = await run_source_sync(
         engine, _source(make_client, changed), REGISTRY, requested=["PAYEMS"], today=TODAY
@@ -210,8 +252,7 @@ async def test_new_revision_is_added_as_a_new_vintage(
                 "value": "157060",
             }
         )
-        body["count"] = 7
-        return httpx.Response(200, json=body)
+        return _handler_for_fixture(request, body)
 
     summary = await run_source_sync(
         engine, _source(make_client, revised), REGISTRY, requested=["PAYEMS"], today=TODAY
