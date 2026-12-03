@@ -24,7 +24,8 @@ repository through:
 - Tag: `legacy-macro-minimal-dashboard-history-2026-12-03`
 
 The canonical working branch is
-`consolidation/tickmacros-research-engine`. No branch has been pushed.
+`consolidation/tickmacros-research-engine`. It is pushed to the canonical
+remote and remains unmerged.
 
 ## File migration map
 

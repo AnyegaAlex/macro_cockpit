@@ -5,8 +5,10 @@ observation date and the vintage date on which it became known, so any read can 
 past date.
 
 Status: vintage-aware ingestion foundation, six-provider registry, macro research engine
-compatibility, and database-backed static research publishing are implemented locally and under
-validation. No production schedule or public Pages deployment is enabled. See
+compatibility, and database-backed static research publishing are implemented on
+`consolidation/tickmacros-research-engine`. Local integration, lint and strict type checks pass;
+GitHub Actions pull-request validation is pending. No production schedule or public Pages
+deployment is enabled. See
 `docs/runbook/static-site-and-actions.md`, `docs/architecture/vintage-semantics.md`, and
 `docs/architecture/data-model.md`.
 
