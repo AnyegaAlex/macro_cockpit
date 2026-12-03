@@ -2,7 +2,7 @@ name: Macro Cockpit research build and Pages publish
 
 on:
   schedule:
-    - cron: "15 7 * * 1-5"
+    - cron: "15 7 * * *"
       timezone: "Africa/Nairobi"
   workflow_dispatch:
     inputs:
@@ -38,13 +38,13 @@ permissions:
 
 jobs:
   build:
-    name: Ingest and build static research site
+    name: Build static research site
     if: ${{ github.event_name == 'workflow_dispatch' || vars.ENABLE_SCHEDULED_RESEARCH_RUNS == 'true' }}
     runs-on: ubuntu-24.04
     environment: research
     timeout-minutes: 35
     env:
-      DATABASE_URL: ${{ secrets.RESEARCH_DATABASE_URL }}
+      WORKER_DATABASE_URL: ${{ secrets.RESEARCH_DATABASE_URL }}
       FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
       IMF_SDMX_SUBSCRIPTION_KEY: ${{ secrets.IMF_SDMX_SUBSCRIPTION_KEY }}
       MACRO_CACHE_DIR: ${{ github.workspace }}/.macro_cache
@@ -79,7 +79,7 @@ jobs:
 
       - name: Verify pinned research database identity and connectivity
         env:
-          DATABASE_URL: ${{ secrets.RESEARCH_DATABASE_URL }}
+          WORKER_DATABASE_URL: ${{ secrets.RESEARCH_DATABASE_URL }}
           RESEARCH_DATABASE_HOST: ${{ vars.RESEARCH_DATABASE_HOST }}
           RESEARCH_DATABASE_NAME: ${{ vars.RESEARCH_DATABASE_NAME }}
         run: python -m app.core.research_database_guard
@@ -93,7 +93,7 @@ jobs:
             macro-provider-cache-${{ runner.os }}-${{ hashFiles('packages/series-registry/series.json') }}-
 
       - name: Ingest selected provider data
-        if: ${{ (github.event_name == 'schedule' && vars.ENABLE_SCHEDULED_RESEARCH_RUNS == 'true') || (github.event_name == 'workflow_dispatch' && inputs.run_ingestion == true) }}
+        if: ${{ (github.event_name == 'schedule' && vars.ENABLE_SCHEDULED_INGESTION == 'true') || (github.event_name == 'workflow_dispatch' && inputs.run_ingestion == true) }}
         env:
           INGESTION_SOURCE: ${{ inputs.ingestion_source || 'fred' }}
         run: |
@@ -123,7 +123,7 @@ jobs:
   deploy:
     name: Publish non-commercial research showcase
     needs: build
-    if: ${{ needs.build.result == 'success' && vars.MACRO_COCKPIT_NONCOMMERCIAL_SHOWCASE == 'true' && vars.PAGES_PUBLICATION_APPROVED == 'true' && ((github.event_name == 'schedule' && vars.ENABLE_SCHEDULED_RESEARCH_RUNS == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)) }}
+    if: ${{ needs.build.result == 'success' && vars.MACRO_COCKPIT_NONCOMMERCIAL_SHOWCASE == 'true' && vars.PAGES_PUBLICATION_APPROVED == 'true' && ((github.event_name == 'schedule' && vars.ENABLE_SCHEDULED_RESEARCH_RUNS == 'true' && vars.ENABLE_SCHEDULED_PAGES_PUBLICATION == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read

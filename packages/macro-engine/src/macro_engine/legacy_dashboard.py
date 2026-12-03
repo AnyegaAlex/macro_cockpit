@@ -1964,9 +1964,25 @@ def build_composite_panel(
             continue
 
         # 0. Clip RAW data to [start_date, cutoff] BEFORE resampling.
-        #    This ensures the current month's partial data is preserved
-        #    under its month-end label (e.g. Oct 29 data → labeled Oct 31).
-        ts = ts[(ts.index >= start_date) & (ts.index <= cutoff)]
+        #    Database-backed observations can have UTC-aware timestamps while
+        #    report boundaries are dates (and therefore timezone-naive).
+        #    Align each boundary to the series index before comparing.
+        index_tz = ts.index.tz
+        if index_tz is None:
+            start_bound = start_date.tz_localize(None) if start_date.tz is not None else start_date
+            cutoff_bound = cutoff.tz_localize(None) if cutoff.tz is not None else cutoff
+        else:
+            start_bound = (
+                start_date.tz_localize(index_tz)
+                if start_date.tz is None
+                else start_date.tz_convert(index_tz)
+            )
+            cutoff_bound = (
+                cutoff.tz_localize(index_tz)
+                if cutoff.tz is None
+                else cutoff.tz_convert(index_tz)
+            )
+        ts = ts[(ts.index >= start_bound) & (ts.index <= cutoff_bound)]
         if ts.empty:
             continue
 
@@ -1993,7 +2009,12 @@ def build_composite_panel(
         #     Without this, monthly series with data only through September
         #     leave October's row missing entirely, and the outer join
         #     produces NaN for the whole composite.
-        cutoff_me = cutoff.to_period("M").to_timestamp("M")
+        cutoff_for_period = (
+            cutoff_bound.tz_localize(None) if cutoff_bound.tz is not None else cutoff_bound
+        )
+        cutoff_me = cutoff_for_period.to_period("M").to_timestamp("M")
+        if index_tz is not None:
+            cutoff_me = cutoff_me.tz_localize(index_tz)
         if not z_m.empty and z_m.index.max() < cutoff_me:
             extended = pd.date_range(
                 start=z_m.index.min(),
