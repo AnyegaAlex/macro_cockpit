@@ -42,7 +42,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' || vars.ENABLE_SCHEDULED_RESEARCH_RUNS == 'true' }}
     runs-on: ubuntu-24.04
     environment: research
-    timeout-minutes: 35
+    timeout-minutes: 120
     env:
       WORKER_DATABASE_URL: ${{ secrets.RESEARCH_DATABASE_URL }}
       FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
