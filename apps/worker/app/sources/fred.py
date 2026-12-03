@@ -93,14 +93,10 @@ class FredSource(Source):
             if expected is None:
                 expected = count
             elif count != expected:
-                raise SourceError(
-                    f"FRED vintage-date count for {source_code} changed while paging"
-                )
+                raise SourceError(f"FRED vintage-date count for {source_code} changed while paging")
             for value in values:
                 if not isinstance(value, str):
-                    raise SourceError(
-                        f"FRED returned an invalid vintage date for {source_code}"
-                    )
+                    raise SourceError(f"FRED returned an invalid vintage date for {source_code}")
                 try:
                     date.fromisoformat(value)
                 except ValueError:
@@ -112,9 +108,7 @@ class FredSource(Source):
             if offset >= expected:
                 return vintage_dates
             if not values:
-                raise SourceError(
-                    f"FRED returned an empty vintage-date page for {source_code} before count"
-                )
+                raise SourceError(f"FRED returned an empty vintage-date page for {source_code} before count")
 
     async def _fetch_observation_batch(
         self, source_code: str, vintage_dates: list[str]
@@ -152,9 +146,7 @@ class FredSource(Source):
             if offset >= expected:
                 return pages
             if not observations:
-                raise SourceError(
-                    f"FRED returned an empty page for {source_code} before count"
-                )
+                raise SourceError(f"FRED returned an empty page for {source_code} before count")
 
     @staticmethod
     def _normalize_vintage_matrix(
@@ -165,18 +157,14 @@ class FredSource(Source):
         normalized: list[dict[str, Any]] = []
         for row in observations:
             if not isinstance(row, dict) or not isinstance(row.get("date"), str):
-                raise SourceError(
-                    f"FRED returned a malformed vintage matrix row for {source_code}"
-                )
+                raise SourceError(f"FRED returned a malformed vintage matrix row for {source_code}")
             observation_date = row["date"]
             for key, value in row.items():
                 if not key.startswith(prefix):
                     continue
                 vintage_token = key[len(prefix) :]
                 if len(vintage_token) != 8 or not vintage_token.isdigit():
-                    raise SourceError(
-                        f"FRED returned an invalid vintage column for {source_code}"
-                    )
+                    raise SourceError(f"FRED returned an invalid vintage column for {source_code}")
                 try:
                     vintage_date = datetime.strptime(vintage_token, "%Y%m%d").date()
                     date.fromisoformat(observation_date)
@@ -211,9 +199,7 @@ class FredSource(Source):
         self, endpoint: str, params: dict[str, str], source_code: str
     ) -> dict[str, Any]:
         try:
-            response = await self._client.get(
-                f"{self._base_url}/{endpoint}", params=params
-            )
+            response = await self._client.get(f"{self._base_url}/{endpoint}", params=params)
         except httpx.TransportError as exc:
             # The exception text can contain the request URL, which includes the API key.
             raise RetryableSourceError(
