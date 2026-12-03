@@ -108,7 +108,9 @@ class FredSource(Source):
             if offset >= expected:
                 return vintage_dates
             if not values:
-                raise SourceError(f"FRED returned an empty vintage-date page for {source_code} before count")
+                raise SourceError(
+                    f"FRED returned an empty vintage-date page for {source_code} before count"
+                )
 
     async def _fetch_observation_batch(
         self, source_code: str, vintage_dates: list[str]
