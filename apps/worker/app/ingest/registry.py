@@ -37,6 +37,7 @@ class SeriesDef(BaseModel):
     geography: str
     category: str
     is_active: bool = True
+    vintage_method: Literal["provider", "first_observed"] = "provider"
 
 
 class Registry(BaseModel):
@@ -89,9 +90,9 @@ _UPSERT_SOURCE = text(
 _UPSERT_SERIES = text(
     """
     INSERT INTO series (series_id, source_id, source_code, name, unit, frequency,
-                        seasonal_adj, geography, category, is_active)
+                        seasonal_adj, geography, category, is_active, vintage_method)
     VALUES (:series_id, :source_id, :source_code, :name, :unit, :frequency,
-            :seasonal_adj, :geography, :category, :is_active)
+            :seasonal_adj, :geography, :category, :is_active, :vintage_method)
     ON CONFLICT (series_id) DO UPDATE SET
         source_id = EXCLUDED.source_id,
         source_code = EXCLUDED.source_code,
@@ -101,7 +102,8 @@ _UPSERT_SERIES = text(
         seasonal_adj = EXCLUDED.seasonal_adj,
         geography = EXCLUDED.geography,
         category = EXCLUDED.category,
-        is_active = EXCLUDED.is_active
+        is_active = EXCLUDED.is_active,
+        vintage_method = EXCLUDED.vintage_method
     """
 )
 

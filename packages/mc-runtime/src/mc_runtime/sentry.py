@@ -24,7 +24,21 @@ def init_sentry(
         dsn=dsn,
         environment=environment,
         release=release,
-        send_default_pii=False,
+        # Preserve the former send_default_pii=False posture. Sentry 3.x uses
+        # granular categories, whose defaults otherwise collect more data.
+        data_collection={
+            "user_info": False,
+            "http_bodies": [],
+            "graphql": {"document": False, "variables": False},
+            "gen_ai": {"inputs": False, "outputs": False},
+            "mcp": {"inputs": False, "outputs": False},
+            "database_query_data": False,
+            "queues": False,
+            "stack_frame_variables": False,
+            "http_headers": {"request": {"mode": "off"}},
+            "cookies": {"mode": "off"},
+            "url_query_params": {"mode": "off"},
+        },
         traces_sample_rate=0.0,
     )
     sentry_sdk.set_tag("service", service)

@@ -30,6 +30,7 @@ class ParsedSeries:
     rows: tuple[ParsedRow, ...]
     rows_fetched: int
     rows_skipped_missing: int
+    rows_skipped_future: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +47,7 @@ class Source(ABC):
     """Adapter interface. One subclass per data provider."""
 
     source_id: str
+    vintage_method: str = "provider"
 
     @abstractmethod
     async def fetch(self, source_code: str) -> list[dict[str, Any]]:

@@ -21,13 +21,14 @@ class SeriesRow(BaseModel):
     seasonal_adj: str
     geography: str
     category: str
+    vintage_method: str
     first_obs: date | None
     last_obs: date | None
 
 
 _COLUMNS = """
     series_id, source_id, source_code, name, unit, frequency,
-    seasonal_adj, geography, category, first_obs, last_obs
+    seasonal_adj, geography, category, vintage_method, first_obs, last_obs
 """
 
 

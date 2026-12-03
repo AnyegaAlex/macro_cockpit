@@ -58,9 +58,13 @@ jobs:
           cache: pip
           cache-dependency-path: |
             packages/mc-runtime/pyproject.toml
+            packages/macro-engine/pyproject.toml
             apps/${{ matrix.app }}/pyproject.toml
       - name: Install
-        run: pip install -e "packages/mc-runtime[testing]" -e "apps/${{ matrix.app }}[dev]"
+        run: |
+          pip install -e "packages/mc-runtime[testing]"
+          pip install -e "packages/macro-engine[test,parquet]"
+          pip install -e "apps/${{ matrix.app }}[dev]"
       - name: Lint
         working-directory: apps/${{ matrix.app }}
         run: |
@@ -79,6 +83,7 @@ jobs:
           ruff format --check packages infra --config ruff.toml
           mypy packages/mc-runtime/src
           pytest packages/mc-runtime/tests
+          pytest packages/macro-engine/tests
       - name: Migration round trip
         if: matrix.app == 'api'
         env:

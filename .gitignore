@@ -14,3 +14,16 @@ build/
 *.dump
 *.dump.age
 age-identity*.txt
+
+# Macro Engine local runtime output (never commit provider caches or generated reports)
+.macro_cache/
+macro_report.html
+macro_reports/
+backtest_reports/
+.venv-*/
+
+# Static research site output is generated from the database
+site/data/
+site/reports/
+!site/index.html
+!site/assets/

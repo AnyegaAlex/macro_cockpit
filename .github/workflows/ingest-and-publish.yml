@@ -1,0 +1,152 @@
+name: Macro Cockpit research build and Pages publish
+
+on:
+  schedule:
+    - cron: "15 7 * * 1-5"
+      timezone: "Africa/Nairobi"
+  workflow_dispatch:
+    inputs:
+      run_ingestion:
+        description: "Fetch provider data before building"
+        required: false
+        type: boolean
+        default: false
+      ingestion_source:
+        description: "Provider to sync for a controlled manual run"
+        required: false
+        type: choice
+        options:
+          - fred
+          - yahoo
+          - bis
+          - cftc
+          - oecd
+          - all
+        default: fred
+      publish:
+        description: "Deploy to GitHub Pages (requires repository approval variables)"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: macro-cockpit-research
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Ingest and build static research site
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.ENABLE_SCHEDULED_RESEARCH_RUNS == 'true' }}
+    runs-on: ubuntu-24.04
+    environment: research
+    timeout-minutes: 35
+    env:
+      DATABASE_URL: ${{ secrets.RESEARCH_DATABASE_URL }}
+      FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+      IMF_SDMX_SUBSCRIPTION_KEY: ${{ secrets.IMF_SDMX_SUBSCRIPTION_KEY }}
+      MACRO_CACHE_DIR: ${{ github.workspace }}/.macro_cache
+      SITE_OUTPUT_DIR: ${{ github.workspace }}/site
+      PUBLISH_RAW_SERIES: ${{ vars.PUBLISH_RAW_SERIES || 'false' }}
+      RESEARCH_ARCHIVE_LIMIT_BYTES: ${{ vars.RESEARCH_ARCHIVE_LIMIT_BYTES || '134217728' }}
+      ENABLE_YAHOO: "true"
+      ENABLE_BIS: "true"
+      ENABLE_IMF: ${{ vars.IMF_PROVIDER_APPROVED || 'false' }}
+      ENABLE_CFTC: "true"
+      ENABLE_OECD: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            packages/mc-runtime/pyproject.toml
+            packages/macro-engine/pyproject.toml
+            apps/worker/pyproject.toml
+
+      - name: Install worker and research engine
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e "packages/mc-runtime[testing]"
+          pip install -e "packages/macro-engine[test,parquet]"
+          pip install -e "apps/worker[dev]"
+
+      - name: Verify pinned research database identity and connectivity
+        env:
+          DATABASE_URL: ${{ secrets.RESEARCH_DATABASE_URL }}
+          RESEARCH_DATABASE_HOST: ${{ vars.RESEARCH_DATABASE_HOST }}
+          RESEARCH_DATABASE_NAME: ${{ vars.RESEARCH_DATABASE_NAME }}
+        run: python -m app.core.research_database_guard
+
+      - name: Restore provider response cache
+        uses: actions/cache@v6
+        with:
+          path: .macro_cache
+          key: macro-provider-cache-${{ runner.os }}-${{ hashFiles('packages/series-registry/series.json') }}-${{ github.run_id }}
+          restore-keys: |
+            macro-provider-cache-${{ runner.os }}-${{ hashFiles('packages/series-registry/series.json') }}-
+
+      - name: Ingest selected provider data
+        if: ${{ (github.event_name == 'schedule' && vars.ENABLE_SCHEDULED_RESEARCH_RUNS == 'true') || (github.event_name == 'workflow_dispatch' && inputs.run_ingestion == true) }}
+        env:
+          INGESTION_SOURCE: ${{ inputs.ingestion_source || 'fred' }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] || [ "$INGESTION_SOURCE" = "all" ]; then
+            python -m app.main sync-all
+          else
+            python -m app.main sync-all --source "$INGESTION_SOURCE"
+          fi
+
+      - name: Check database and research archive budgets before build
+        run: python -m app.main cost-check
+
+      - name: Build vintage-filtered dashboard and exports
+        run: python -m app.main build-site
+
+      - name: Check database and research archive budgets after build
+        run: python -m app.main cost-check
+
+      - name: Upload preview artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: macro-cockpit-site-preview
+          path: site/
+          if-no-files-found: error
+          retention-days: 14
+
+  deploy:
+    name: Publish non-commercial research showcase
+    needs: build
+    if: ${{ needs.build.result == 'success' && vars.MACRO_COCKPIT_NONCOMMERCIAL_SHOWCASE == 'true' && vars.PAGES_PUBLICATION_APPROVED == 'true' && ((github.event_name == 'schedule' && vars.ENABLE_SCHEDULED_RESEARCH_RUNS == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v6
+
+      - name: Download built site artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: macro-cockpit-site-preview
+          path: site/
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

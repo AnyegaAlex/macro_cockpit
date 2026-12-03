@@ -39,3 +39,12 @@ def test_log_report_levels(caplog: pytest.LogCaptureFixture) -> None:
         log_report(report("warning"))
         log_report(report("critical"))
     assert [r.levelno for r in caplog.records] == [logging.WARNING, logging.ERROR]
+
+
+async def test_collect_storage_enforces_research_archive_budget(engine: AsyncEngine) -> None:
+    async with engine.connect() as conn:
+        report = await collect_storage(conn, 10_000_000_000, archive_limit_bytes=1)
+    assert report.archive_used_bytes > 0
+    assert report.archive_limit_bytes == 1
+    assert report.archive_level == "critical"
+    assert report.level == "critical"

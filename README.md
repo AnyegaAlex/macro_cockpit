@@ -4,22 +4,32 @@ Vintage-correct macro data store, ingestion worker, and read API. Every value is
 observation date and the vintage date on which it became known, so any read can be answered as of a
 past date.
 
-Status: Phase 0 (foundation). Phases 0.5 to 10 are not started. See `docs/runbook/README.md` for
-operations and `docs/architecture/data-model.md` for the schema.
+Status: vintage-aware ingestion foundation, six-provider registry, macro research engine
+compatibility, and database-backed static research publishing are implemented on
+`consolidation/tickmacros-research-engine`. Local integration, lint, and strict type checks are
+run on the branch, and GitHub Actions pull-request validation runs on each update. The scheduled
+research workflow remains inactive until its protected `research` environment, pinned non-production
+database endpoint, and restricted credentials are configured and verified. No production schedule
+or public Pages deployment is enabled. See
+`docs/runbook/static-site-and-actions.md`, `docs/architecture/vintage-semantics.md`, and
+`docs/architecture/data-model.md`.
 
 ## Layout
 
 | Path | Purpose |
 |---|---|
 | `apps/api` | FastAPI read API. `GET /v1/series/{id}/observations?as_of=` |
-| `apps/worker` | Ingestion CLI. `sync-fred`, `cost-check` |
+| `apps/worker` | Ingestion CLI. `sync-fred`, `sync-all`, `build-site`, `cost-check` |
+| `apps/worker/app/publish` | Vintage-filtered report generation, exports and durable HTML archive |
 | `packages/mc-runtime` | Shared Python runtime: engine, JSON logging, Sentry, test helpers |
 | `packages/series-registry` | `series.json`, the manifest of tracked series |
+| `packages/macro-engine` | Migrated macro calculations and legacy dashboard compatibility package |
 | `infra/migrations` | Alembic migrations |
 | `infra/sql` | `roles.sql`, runtime database roles and grants |
 | `scripts/ops` | `backup.sh`, `restore-drill.sh` |
 | `scripts/dev` | `record_fred_fixtures.py` |
-| `docs` | Runbook, architecture, source notes |
+| `site` | Static Macro Cockpit frontend (generated data and reports are ignored build outputs) |
+| `docs` | Runbook, architecture, source notes and migration records |
 
 ## Local development
 
@@ -36,7 +46,7 @@ pytest packages/mc-runtime/tests
 deactivate
 
 python -m venv .venv-worker && . .venv-worker/bin/activate
-pip install -e "packages/mc-runtime[testing]" -e "apps/worker[dev]"
+pip install -e "packages/mc-runtime[testing]" -e "packages/macro-engine[test,parquet]" -e "apps/worker[dev]"
 (cd apps/worker && pytest)
 ```
 
@@ -54,6 +64,16 @@ export DATABASE_URL=$DATABASE_URL_DIRECT FRED_API_KEY=...
 (cd apps/worker && python -m app.main sync-fred)
 (cd apps/api && uvicorn app.main:create_app --factory --port 8080)
 ```
+
+## Macro research and static site
+
+The former TickMacros dashboard is retained in `packages/macro-engine`. The worker now adapts the migrated Yahoo Finance, BIS, IMF, CFTC and OECD providers to the canonical ingestion contract. FRED/ALFRED remains on its native-vintage adapter. See `docs/migration/tickmacros-consolidation.md` for provenance and preserved-history details.
+
+`python -m app.main sync-all` ingests configured providers. `python -m app.main build-site` builds the static frontend and research exports from the vintage-filtered PostgreSQL store. Each generated timestamped HTML report and matching macro-state JSON snapshot is persisted in `research_snapshot`. The latest 500 HTML reports and JSON downloads are reconstructed into `site/reports/` and `site/data/snapshots/`.
+
+The website is a read-only research display. The derived composite history is explicitly labelled as latest-vintage history, not a point-in-time backtest. Raw provider-level CSV/JSON exports are disabled by default. See `docs/architecture/vintage-semantics.md` for the difference between provider-native vintages and first-observed system dates.
+
+The GitHub Actions build workflow is opt-in for scheduled research previews and uses only a dedicated `_research` or `_staging` database with the restricted `worker_rw` role through the protected `research` environment. It does not fall back to the production `DATABASE_URL` secret. Pages deployment remains disabled unless the repository approval variables are deliberately set after confirming the use is a non-commercial showcase and all source redistribution rights have been reviewed. GitHub Pages must not be used to host a commercial SaaS or online business.
 
 ## Conventions
 
