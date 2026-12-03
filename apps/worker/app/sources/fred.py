@@ -46,6 +46,7 @@ class FredSource(Source):
         page_limit: int = MAX_PAGE_LIMIT,
         max_attempts: int = 4,
         retry_wait_seconds: float = 2.0,
+        min_request_interval_seconds: float = 0.6,
     ) -> None:
         if not api_key:
             raise ValueError("FRED api_key is empty")
@@ -57,6 +58,9 @@ class FredSource(Source):
         self._page_limit = page_limit
         self._max_attempts = max_attempts
         self._retry_wait_seconds = retry_wait_seconds
+        if min_request_interval_seconds < 0:
+            raise ValueError("min_request_interval_seconds cannot be negative")
+        self._min_request_interval_seconds = min_request_interval_seconds
         self._request_lock = asyncio.Lock()
         self._next_request_at = 0.0
 
@@ -208,7 +212,7 @@ class FredSource(Source):
             delay = self._next_request_at - time.monotonic()
             if delay > 0:
                 await asyncio.sleep(delay)
-            self._next_request_at = time.monotonic() + 0.6
+            self._next_request_at = time.monotonic() + self._min_request_interval_seconds
 
         try:
             response = await self._client.get(f"{self._base_url}/{endpoint}", params=params)
