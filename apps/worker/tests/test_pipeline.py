@@ -1,11 +1,10 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
 from typing import Any
-
-import json
 
 import httpx
 import pytest
@@ -107,7 +106,12 @@ def _handler_for_fixture(request: httpx.Request, fixture: dict[str, Any]) -> htt
 
 
 def _source(make_client: Factory, handler: Callable[[httpx.Request], httpx.Response]) -> FredSource:
-    return FredSource(api_key="k", client=make_client(handler), retry_wait_seconds=0.0, min_request_interval_seconds=0.0)
+    return FredSource(
+        api_key="k",
+        client=make_client(handler),
+        retry_wait_seconds=0.0,
+        min_request_interval_seconds=0.0,
+    )
 
 
 async def _scalar(engine: AsyncEngine, sql: str) -> object:
