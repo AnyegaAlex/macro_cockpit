@@ -29,3 +29,6 @@ GRANT SELECT ON source, series, ingestion_run, observation TO api_rw;
 -- Worker: upsert reference rows, append observations, record runs. No UPDATE or DELETE on observation.
 GRANT SELECT, INSERT, UPDATE ON source, series, ingestion_run TO worker_rw;
 GRANT SELECT, INSERT ON observation TO worker_rw;
+-- Worker: persist report snapshots and prune the bounded historical archive.
+GRANT SELECT, INSERT, DELETE ON research_snapshot TO worker_rw;
+GRANT USAGE, SELECT ON SEQUENCE research_snapshot_snapshot_id_seq TO worker_rw;

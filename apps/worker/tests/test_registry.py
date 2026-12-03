@@ -15,7 +15,12 @@ MANIFEST = Path(__file__).resolve().parents[3] / "packages" / "series-registry" 
 def test_shipped_manifest_is_valid() -> None:
     registry = load_registry(MANIFEST)
     codes = {s.source_code for s in registry.series_for_source("fred")}
-    assert codes == {"DGS2", "DGS10", "T10YIE", "PAYEMS", "CPILFESL"}
+    assert {"DGS2", "DGS10", "T10YIE", "PAYEMS", "CPILFESL"}.issubset(codes)
+    assert len(codes) >= 80
+    source_ids = {source.source_id for source in registry.sources}
+    assert source_ids == {"fred", "yahoo", "bis", "imf", "cftc", "oecd"}
+    assert all(s.vintage_method == "provider" for s in registry.series_for_source("fred"))
+    assert all(s.vintage_method == "first_observed" for s in registry.series_for_source("yahoo"))
 
 
 def _base() -> dict[str, object]:
@@ -74,4 +79,4 @@ async def test_sync_registry_is_idempotent_and_updates_metadata(engine: AsyncEng
     async with engine.connect() as conn:
         count = (await conn.execute(text("SELECT count(*) FROM series"))).scalar_one()
         source_count = (await conn.execute(text("SELECT count(*) FROM source"))).scalar_one()
-    assert (count, source_count) == (5, 1)
+    assert (count, source_count) == (150, 6)

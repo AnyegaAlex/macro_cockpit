@@ -38,7 +38,10 @@ async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
     eng = create_engine(database_url, use_null_pool=True)
     async with eng.begin() as conn:
         await conn.execute(
-            text("TRUNCATE observation, ingestion_run, series, source RESTART IDENTITY CASCADE")
+            text(
+                "TRUNCATE research_snapshot, observation, ingestion_run, series, source "
+                "RESTART IDENTITY CASCADE"
+            )
         )
     try:
         yield eng

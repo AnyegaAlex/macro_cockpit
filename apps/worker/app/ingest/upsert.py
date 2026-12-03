@@ -40,6 +40,23 @@ _INSERT = text(
     """
 )
 
+_INSERT_IF_CHANGED = text(
+    f"""
+    INSERT INTO observation (series_id, obs_date, vintage_date, value, ingestion_run_id)
+    SELECT CAST(:series_id AS text), t.obs_date, t.vintage_date, t.value, CAST(:run_id AS bigint)
+    FROM {_UNNEST}
+    WHERE t.value IS DISTINCT FROM (
+        SELECT o.value
+        FROM observation o
+        WHERE o.series_id = CAST(:series_id AS text)
+          AND o.obs_date = t.obs_date
+        ORDER BY o.vintage_date DESC
+        LIMIT 1
+    )
+    ON CONFLICT (series_id, obs_date, vintage_date) DO NOTHING
+    """
+)
+
 _REFRESH_SERIES_BOUNDS = text(
     """
     UPDATE series
@@ -72,12 +89,14 @@ async def insert_observations(
     series_id: str,
     run_id: int,
     rows: Sequence[Observation],
+    suppress_unchanged: bool = False,
 ) -> int:
     """Insert rows for one series and return how many were new.
 
-    Existing keys are left untouched (ON CONFLICT DO NOTHING). Before inserting, any row whose
-    key exists with a different value raises VintageConflictError, because a silent skip would
-    hide a source that changed history under an unchanged vintage date.
+    Existing keys are left untouched (ON CONFLICT DO NOTHING). For provider-native vintages,
+    a changed value for an existing key raises VintageConflictError. For first-observed sources,
+    unchanged values are suppressed and same-day conflicts retain the first daily value because
+    the schema records vintage dates, not intraday observation timestamps.
     Runs inside the caller's transaction.
     """
     inserted = 0
@@ -86,11 +105,12 @@ async def insert_observations(
         conflicts = (
             await conn.execute(_COUNT_CONFLICTS, {"series_id": series_id, **arrays})
         ).scalar_one()
-        if conflicts:
+        if conflicts and not suppress_unchanged:
             raise VintageConflictError(
                 f"{series_id}: {conflicts} stored vintages differ from the source values"
             )
-        result = await conn.execute(_INSERT, {"series_id": series_id, "run_id": run_id, **arrays})
+        statement = _INSERT_IF_CHANGED if suppress_unchanged else _INSERT
+        result = await conn.execute(statement, {"series_id": series_id, "run_id": run_id, **arrays})
         inserted += int(result.rowcount)
     await conn.execute(_REFRESH_SERIES_BOUNDS, {"series_id": series_id})
     return inserted

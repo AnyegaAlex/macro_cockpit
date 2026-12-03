@@ -30,6 +30,7 @@ class SeriesResult:
     status: Literal["succeeded", "failed"]
     rows_fetched: int = 0
     rows_skipped_missing: int = 0
+    rows_skipped_future: int = 0
     rows_inserted: int = 0
     error: str | None = None
 
@@ -89,6 +90,7 @@ async def _close_run(engine: AsyncEngine, summary: RunSummary, source_id: str) -
                     rows_fetched = :rows_fetched,
                     rows_inserted = :rows_inserted,
                     rows_skipped_missing = :rows_skipped,
+                    rows_skipped_future = :rows_skipped_future,
                     error = :error,
                     detail = CAST(:detail AS jsonb)
                 WHERE run_id = :run_id
@@ -99,6 +101,7 @@ async def _close_run(engine: AsyncEngine, summary: RunSummary, source_id: str) -
                 "rows_fetched": sum(r.rows_fetched for r in summary.results),
                 "rows_inserted": sum(r.rows_inserted for r in summary.results),
                 "rows_skipped": sum(r.rows_skipped_missing for r in summary.results),
+                "rows_skipped_future": sum(r.rows_skipped_future for r in summary.results),
                 "error": error,
                 "detail": detail,
                 "run_id": summary.run_id,
@@ -114,19 +117,29 @@ async def _close_run(engine: AsyncEngine, summary: RunSummary, source_id: str) -
 async def _sync_one(
     engine: AsyncEngine, source: Source, series: SeriesDef, run_id: int, today: date
 ) -> SeriesResult:
+    if source.vintage_method != series.vintage_method:
+        raise ValueError(
+            f"{series.series_id}: adapter vintage method {source.vintage_method!r} "
+            f"does not match registry method {series.vintage_method!r}"
+        )
     payload = await source.fetch(series.source_code)
     parsed = source.parse(series.source_code, payload)
     source.validate(series.source_code, parsed, today)
     observations = source.to_observations(series.series_id, parsed)
     async with engine.begin() as conn:
         inserted = await insert_observations(
-            conn, series_id=series.series_id, run_id=run_id, rows=observations
+            conn,
+            series_id=series.series_id,
+            run_id=run_id,
+            rows=observations,
+            suppress_unchanged=series.vintage_method == "first_observed",
         )
     return SeriesResult(
         series_id=series.series_id,
         status="succeeded",
         rows_fetched=parsed.rows_fetched,
         rows_skipped_missing=parsed.rows_skipped_missing,
+        rows_skipped_future=parsed.rows_skipped_future,
         rows_inserted=inserted,
     )
 

@@ -22,6 +22,7 @@ class SeriesOut(BaseModel):
     seasonal_adj: str
     geography: str
     category: str
+    vintage_method: str
     first_obs: date | None
     last_obs: date | None
 
