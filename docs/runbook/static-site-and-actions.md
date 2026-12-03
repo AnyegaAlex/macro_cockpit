@@ -126,7 +126,7 @@ not enabled. That artifact is not the historical archive. The durable report
 archive is stored in PostgreSQL `research_snapshot` and rebuilt into the site
 during every successful run. Each historical report entry includes the HTML report and a downloadable JSON file containing that run's macro state and build metadata.
 
-## GitHub Pages restrictions and approval gate
+## GitHub Pages publication
 
 GitHub Pages is intended for static project and research showcases. GitHub
 explicitly says Pages must not be used as free hosting for an online business,
