@@ -12,7 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ingest.pipeline import run_source_sync, select_series
-from app.ingest.registry import Registry
+from app.ingest.registry import Registry, sync_registry
 from app.sources.fred import FredSource
 from tests.conftest import load_fixture
 
@@ -149,6 +149,7 @@ async def test_interrupted_run_resumes_only_incomplete_series(
         ]
     }
     async with engine.begin() as conn:
+        await sync_registry(conn, REGISTRY)
         run_id = (
             await conn.execute(
                 text(
