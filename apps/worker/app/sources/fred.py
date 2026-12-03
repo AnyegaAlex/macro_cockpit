@@ -12,6 +12,8 @@ realtime_start to the requested window and create false vintage dates.
 
 from __future__ import annotations
 
+import asyncio
+import time
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -55,6 +57,8 @@ class FredSource(Source):
         self._page_limit = page_limit
         self._max_attempts = max_attempts
         self._retry_wait_seconds = retry_wait_seconds
+        self._request_lock = asyncio.Lock()
+        self._next_request_at = 0.0
 
     async def fetch(self, source_code: str) -> list[dict[str, Any]]:
         """Fetch every vintage in bounded batches, preserving original dates."""
@@ -200,6 +204,12 @@ class FredSource(Source):
     async def _request_json(
         self, endpoint: str, params: dict[str, str], source_code: str
     ) -> dict[str, Any]:
+        async with self._request_lock:
+            delay = self._next_request_at - time.monotonic()
+            if delay > 0:
+                await asyncio.sleep(delay)
+            self._next_request_at = time.monotonic() + 0.6
+
         try:
             response = await self._client.get(f"{self._base_url}/{endpoint}", params=params)
         except httpx.TransportError as exc:
