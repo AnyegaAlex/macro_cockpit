@@ -70,18 +70,32 @@ To build from the database without fetching live data, run only
 ## GitHub Actions configuration
 
 The workflow is deliberately gated. Configure a GitHub Actions environment
-named `research` and require reviewer approval for deployments to that
-environment. Store the dedicated research database URL as the environment
-secret `RESEARCH_DATABASE_URL`, not as a repository-level production
-`DATABASE_URL`. The database name must end in `_research` or `_staging`;
-the workflow fails closed otherwise. The research environment must use the restricted worker_rw role and a
-database/branch separate from production; the workflow validates both the
-database suffix and the username before running.
+named `research` with required reviewer approval and an appropriate deployment
+branch policy. Store the dedicated research database URL as the environment
+secret `RESEARCH_DATABASE_URL`, not as a repository-level or production
+`DATABASE_URL`.
+
+Pin the destination with these additional **environment-scoped variables**. Do
+not define them only at repository scope:
+
+| Variable (research environment) | Required | Purpose |
+|---|---|---|
+| `RESEARCH_DATABASE_HOST` | Yes | Exact DNS hostname of the isolated research database endpoint/branch |
+| `RESEARCH_DATABASE_NAME` | Yes | Exact database name, ending in `_research` or `_staging` |
+| `RESEARCH_ARCHIVE_LIMIT_BYTES` | No | Archive table budget; defaults to 134217728 bytes (128 MiB) |
+
+The guard compares the URL hostname and database name against these independent
+allowlist values, rejects IP/localhost targets and any role other than
+`worker_rw`, then connects and verifies `current_database()` and `current_user`
+from the PostgreSQL server, and requires the connection to report TLS/SSL enabled.
+Use the unique hostname for the non-production branch/endpoint. A suffix and role
+check alone do not prove environment isolation.
+The workflow does not fall back to the production `DATABASE_URL` secret.
 
 | Secret (research environment) | Required | Purpose |
 |---|---|---|
 | `RESEARCH_DATABASE_URL` | Yes | Dedicated, non-production PostgreSQL connection |
-| `FRED_API_KEY` | For live ingestion | FRED/ALFRED API access |
+| `FRED_API_KEY` | For FRED ingestion | FRED/ALFRED API access |
 | `IMF_SDMX_SUBSCRIPTION_KEY` | Only after approval | IMF SDMX access; secret presence alone does not enable IMF |
 
 The workflow uses these repository variables:
@@ -101,7 +115,10 @@ check the Actions settings if the schedule stops.
 
 The manual workflow dispatch has two inputs:
 
-- `run_ingestion`: fetch live provider updates before building.
+- `run_ingestion`: fetch provider updates before building. For a manual run,
+  `ingestion_source` defaults to `fred`; select one provider for a controlled
+  test or `all` only when the full provider set is approved. Scheduled runs use
+  the complete configured provider set.
 - `publish`: deploy only when both Pages approval variables are true.
 
 The build job uploads a 14-day preview artifact even when Pages publication is
@@ -137,6 +154,10 @@ bandwidth limit. Keep the report archive bounded and monitor site size.
   connection strings to the repository or Pages artifact.
 - `PUBLISH_RAW_SERIES` must remain false until raw data redistribution is
   approved.
+- The environment-scoped database host and name pins must refer to the isolated
+  non-production endpoint, not just a database with a research-looking suffix.
+- The 128 MiB research archive budget is independent of the whole-database
+  storage limit and is checked before and after each build.
 - The composite history export is explicitly labelled as latest-vintage
   history, not point-in-time backtest evidence.
 

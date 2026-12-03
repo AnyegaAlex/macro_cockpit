@@ -37,3 +37,4 @@ class WorkerSettings(BaseSettings):
     fred_base_url: str = DEFAULT_BASE_URL
     series_registry_path: Path = _DEFAULT_REGISTRY
     neon_storage_limit_bytes: int = Field(default=536_870_912, gt=0)
+    research_archive_limit_bytes: int = Field(default=128 * 1024 * 1024, gt=0)

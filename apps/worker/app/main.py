@@ -179,7 +179,11 @@ async def _cost_check(settings: WorkerSettings) -> int:
     engine = create_engine(settings.database_url, use_null_pool=True)
     try:
         async with engine.connect() as conn:
-            report = await collect_storage(conn, settings.neon_storage_limit_bytes)
+            report = await collect_storage(
+                conn,
+                settings.neon_storage_limit_bytes,
+                settings.research_archive_limit_bytes,
+            )
     finally:
         await engine.dispose()
     log_report(report)

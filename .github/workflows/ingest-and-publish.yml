@@ -7,10 +7,22 @@ on:
   workflow_dispatch:
     inputs:
       run_ingestion:
-        description: "Fetch live provider data before building"
+        description: "Fetch provider data before building"
         required: false
         type: boolean
         default: false
+      ingestion_source:
+        description: "Provider to sync for a controlled manual run"
+        required: false
+        type: choice
+        options:
+          - fred
+          - yahoo
+          - bis
+          - cftc
+          - oecd
+          - all
+        default: fred
       publish:
         description: "Deploy to GitHub Pages (requires repository approval variables)"
         required: false
@@ -38,6 +50,7 @@ jobs:
       MACRO_CACHE_DIR: ${{ github.workspace }}/.macro_cache
       SITE_OUTPUT_DIR: ${{ github.workspace }}/site
       PUBLISH_RAW_SERIES: ${{ vars.PUBLISH_RAW_SERIES || 'false' }}
+      RESEARCH_ARCHIVE_LIMIT_BYTES: ${{ vars.RESEARCH_ARCHIVE_LIMIT_BYTES || '134217728' }}
       ENABLE_YAHOO: "true"
       ENABLE_BIS: "true"
       ENABLE_IMF: ${{ vars.IMF_PROVIDER_APPROVED || 'false' }}
@@ -46,36 +59,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      - name: Verify dedicated research database target
-        env:
-          DATABASE_URL: ${{ secrets.RESEARCH_DATABASE_URL }}
-        run: |
-          python - <<'PYCODE'
-          import os
-          from urllib.parse import unquote, urlsplit
-
-          raw_url = os.environ.get("DATABASE_URL", "")
-          if not raw_url:
-              raise SystemExit("RESEARCH_DATABASE_URL is required in the research environment.")
-
-          parsed = urlsplit(raw_url)
-          database = unquote(parsed.path.rstrip("/").rsplit("/", 1)[-1]).lower()
-          if parsed.scheme not in {"postgres", "postgresql", "postgresql+asyncpg", "postgresql+psycopg"}:
-              raise SystemExit("RESEARCH_DATABASE_URL must be a PostgreSQL connection URL.")
-          username = unquote(parsed.username or "").lower()
-          if not parsed.hostname or not database.endswith(("_research", "_staging")):
-              raise SystemExit(
-                  "Refusing research workflow database: the database name must end in "
-                  "'_research' or '_staging'. Use a dedicated non-production database."
-              )
-          if username != "worker_rw":
-              raise SystemExit(
-                  "Refusing research workflow database: RESEARCH_DATABASE_URL must use "
-                  "the restricted worker_rw database role."
-              )
-          print(f"Research database target accepted: {database} on {parsed.hostname} as {username}")
-          PYCODE
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -94,6 +77,13 @@ jobs:
           pip install -e "packages/macro-engine[test,parquet]"
           pip install -e "apps/worker[dev]"
 
+      - name: Verify pinned research database identity and connectivity
+        env:
+          DATABASE_URL: ${{ secrets.RESEARCH_DATABASE_URL }}
+          RESEARCH_DATABASE_HOST: ${{ vars.RESEARCH_DATABASE_HOST }}
+          RESEARCH_DATABASE_NAME: ${{ vars.RESEARCH_DATABASE_NAME }}
+        run: python -m app.core.research_database_guard
+
       - name: Restore provider response cache
         uses: actions/cache@v6
         with:
@@ -102,12 +92,25 @@ jobs:
           restore-keys: |
             macro-provider-cache-${{ runner.os }}-${{ hashFiles('packages/series-registry/series.json') }}-
 
-      - name: Ingest live provider data
+      - name: Ingest selected provider data
         if: ${{ (github.event_name == 'schedule' && vars.ENABLE_SCHEDULED_RESEARCH_RUNS == 'true') || (github.event_name == 'workflow_dispatch' && inputs.run_ingestion == true) }}
-        run: python -m app.main sync-all
+        env:
+          INGESTION_SOURCE: ${{ inputs.ingestion_source || 'fred' }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] || [ "$INGESTION_SOURCE" = "all" ]; then
+            python -m app.main sync-all
+          else
+            python -m app.main sync-all --source "$INGESTION_SOURCE"
+          fi
+
+      - name: Check database and research archive budgets before build
+        run: python -m app.main cost-check
 
       - name: Build vintage-filtered dashboard and exports
         run: python -m app.main build-site
+
+      - name: Check database and research archive budgets after build
+        run: python -m app.main cost-check
 
       - name: Upload preview artifact
         uses: actions/upload-artifact@v7
