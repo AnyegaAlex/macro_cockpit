@@ -29,9 +29,10 @@ jobs:
     name: Ingest and build static research site
     if: ${{ github.event_name == 'workflow_dispatch' || vars.ENABLE_SCHEDULED_RESEARCH_RUNS == 'true' }}
     runs-on: ubuntu-24.04
+    environment: research
     timeout-minutes: 35
     env:
-      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DATABASE_URL: ${{ secrets.RESEARCH_DATABASE_URL }}
       FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
       IMF_SDMX_SUBSCRIPTION_KEY: ${{ secrets.IMF_SDMX_SUBSCRIPTION_KEY }}
       MACRO_CACHE_DIR: ${{ github.workspace }}/.macro_cache
@@ -39,12 +40,42 @@ jobs:
       PUBLISH_RAW_SERIES: ${{ vars.PUBLISH_RAW_SERIES || 'false' }}
       ENABLE_YAHOO: "true"
       ENABLE_BIS: "true"
-      ENABLE_IMF: "true"
+      ENABLE_IMF: ${{ vars.IMF_PROVIDER_APPROVED || 'false' }}
       ENABLE_CFTC: "true"
       ENABLE_OECD: "true"
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Verify dedicated research database target
+        env:
+          DATABASE_URL: ${{ secrets.RESEARCH_DATABASE_URL }}
+        run: |
+          python - <<'PYCODE'
+          import os
+          from urllib.parse import unquote, urlsplit
+
+          raw_url = os.environ.get("DATABASE_URL", "")
+          if not raw_url:
+              raise SystemExit("RESEARCH_DATABASE_URL is required in the research environment.")
+
+          parsed = urlsplit(raw_url)
+          database = unquote(parsed.path.rstrip("/").rsplit("/", 1)[-1]).lower()
+          if parsed.scheme not in {"postgres", "postgresql", "postgresql+asyncpg", "postgresql+psycopg"}:
+              raise SystemExit("RESEARCH_DATABASE_URL must be a PostgreSQL connection URL.")
+          username = unquote(parsed.username or "").lower()
+          if not parsed.hostname or not database.endswith(("_research", "_staging")):
+              raise SystemExit(
+                  "Refusing research workflow database: the database name must end in "
+                  "'_research' or '_staging'. Use a dedicated non-production database."
+              )
+          if username != "worker_rw":
+              raise SystemExit(
+                  "Refusing research workflow database: RESEARCH_DATABASE_URL must use "
+                  "the restricted worker_rw database role."
+              )
+          print(f"Research database target accepted: {database} on {parsed.hostname} as {username}")
+          PYCODE
 
       - name: Set up Python
         uses: actions/setup-python@v7

@@ -45,7 +45,7 @@ provider and publication gates in the root runbook are satisfied.
 Environment variables retained for compatibility:
 
 - `FRED_API_KEY`: required for live FRED pulls.
-- `IMF_SDMX_SUBSCRIPTION_KEY`: optional IMF SDMX access.
+- `IMF_SDMX_SUBSCRIPTION_KEY`: IMF SDMX credential. IMF remains disabled unless explicitly enabled with --enable-imf after licensing and provider-access approval.
 - `MACRO_OUT`: latest HTML output path.
 - `MACRO_ARCHIVE_DIR`: dated report and feature archive root.
 - `MACRO_CACHE`: local provider cache directory.

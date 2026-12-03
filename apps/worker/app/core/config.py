@@ -31,7 +31,7 @@ class WorkerSettings(BaseSettings):
     publish_raw_series: bool = False
     enable_yahoo: bool = True
     enable_bis: bool = True
-    enable_imf: bool = True
+    enable_imf: bool = False
     enable_cftc: bool = True
     enable_oecd: bool = True
     fred_base_url: str = DEFAULT_BASE_URL

@@ -175,7 +175,7 @@ def build_legacy_sources(
     cache_dir: Any,
     enable_yahoo: bool = True,
     enable_bis: bool = True,
-    enable_imf: bool = True,
+    enable_imf: bool = False,
     imf_api_key: str | None = None,
     enable_cftc: bool = True,
     enable_oecd: bool = True,

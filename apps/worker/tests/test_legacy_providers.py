@@ -120,6 +120,42 @@ def test_provider_factory_exposes_configured_sources_without_network_calls(tmp_p
     assert without_imf == []
 
 
+def test_imf_requires_explicit_enablement_and_subscription_key(tmp_path: Path) -> None:
+    from app.sources.legacy_providers import build_legacy_sources
+
+    disabled_by_default = build_legacy_sources(
+        cache_dir=tmp_path / "default",
+        enable_yahoo=False,
+        enable_bis=False,
+        enable_cftc=False,
+        enable_oecd=False,
+        imf_api_key="available-but-not-approved",
+    )
+    assert disabled_by_default == []
+
+    enabled_without_key = build_legacy_sources(
+        cache_dir=tmp_path / "missing-key",
+        enable_yahoo=False,
+        enable_bis=False,
+        enable_imf=True,
+        imf_api_key=None,
+        enable_cftc=False,
+        enable_oecd=False,
+    )
+    assert enabled_without_key == []
+
+    approved_with_key = build_legacy_sources(
+        cache_dir=tmp_path / "approved",
+        enable_yahoo=False,
+        enable_bis=False,
+        enable_imf=True,
+        imf_api_key="approved-test-key",
+        enable_cftc=False,
+        enable_oecd=False,
+    )
+    assert [source.source_id for source in approved_with_key] == ["imf"]
+
+
 @pytest.mark.asyncio
 async def test_failed_batch_is_not_retried_for_every_series() -> None:
     attempts = 0
@@ -138,3 +174,13 @@ async def test_failed_batch_is_not_retried_for_every_series() -> None:
         with pytest.raises(SourceError):
             await source.fetch(key)
     assert attempts == 1
+
+
+def test_worker_settings_default_to_imf_disabled() -> None:
+    from app.core.config import WorkerSettings
+
+    settings = WorkerSettings(
+        database_url="postgresql://worker:secret@localhost:5432/cockpit_test",
+        _env_file=None,
+    )
+    assert settings.enable_imf is False

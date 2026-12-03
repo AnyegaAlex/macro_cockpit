@@ -65,3 +65,70 @@ async def test_report_history_keeps_unique_html_and_json_snapshots(
     assert (tmp_path / second_index[0]["snapshot_path"]).is_file()
     assert (tmp_path / "reports" / "index.json").is_file()
     assert MAX_ARCHIVED_REPORTS == 500
+
+
+async def test_report_history_prunes_database_and_materialized_files_to_latest_500(
+    tmp_path: Path, engine: AsyncEngine
+) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                """
+                INSERT INTO research_snapshot (
+                    as_of_date, generated_at, report_path, report_html, macro_state, metadata
+                )
+                SELECT
+                    DATE '2020-01-01',
+                    TIMESTAMPTZ '2020-01-01 00:00:00+00'
+                        + legacy.snapshot_no * INTERVAL '1 second',
+                    'reports/2020/01/01/legacy_'
+                        || lpad(legacy.snapshot_no::text, 4, '0') || '.html',
+                    '<html>legacy snapshot</html>',
+                    jsonb_build_object('legacy_id', legacy.snapshot_no),
+                    '{}'::jsonb
+                FROM generate_series(1, 501) AS legacy(snapshot_no)
+                """
+            )
+        )
+
+    latest_report = tmp_path / "reports" / "2026" / "12" / "03" / "latest.html"
+    latest_report.parent.mkdir(parents=True)
+    latest_report.write_text("<html>latest report</html>", encoding="utf-8")
+
+    index = await store_and_materialize_report_history(
+        engine,
+        output_dir=tmp_path,
+        as_of_date=date(2026, 12, 3),
+        report_path=latest_report,
+        macro_state={"as_of": "2026-12-03"},
+        metadata={"build": "latest"},
+    )
+
+    async with engine.connect() as conn:
+        count = (await conn.execute(text("SELECT count(*) FROM research_snapshot"))).scalar_one()
+        oldest_id = (
+            await conn.execute(text("SELECT min(snapshot_id) FROM research_snapshot"))
+        ).scalar_one()
+        retained_legacy = (
+            await conn.execute(
+                text("SELECT count(*) FROM research_snapshot WHERE snapshot_id BETWEEN 1 AND 501")
+            )
+        ).scalar_one()
+        latest_count = (
+            await conn.execute(
+                text(
+                    "SELECT count(*) FROM research_snapshot "
+                    "WHERE report_path = 'reports/2026/12/03/latest.html'"
+                )
+            )
+        ).scalar_one()
+
+    assert MAX_ARCHIVED_REPORTS == 500
+    assert count == 500
+    assert oldest_id == 3
+    assert retained_legacy == 499
+    assert latest_count == 1
+    assert len(index) == 500
+    assert any(item["path"] == "reports/2026/12/03/latest.html" for item in index)
+    assert len(list((tmp_path / "data" / "snapshots").glob("*.json"))) == 500
+    assert len(list((tmp_path / "reports" / "2020").rglob("*.html"))) == 499

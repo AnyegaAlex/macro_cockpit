@@ -71,7 +71,7 @@ The former TickMacros dashboard is retained in `packages/macro-engine`. The work
 
 The website is a read-only research display. The derived composite history is explicitly labelled as latest-vintage history, not a point-in-time backtest. Raw provider-level CSV/JSON exports are disabled by default. See `docs/architecture/vintage-semantics.md` for the difference between provider-native vintages and first-observed system dates.
 
-The GitHub Actions build workflow is opt-in for scheduled research previews. Pages deployment remains disabled unless the repository approval variables are deliberately set after confirming the use is a non-commercial showcase and all source redistribution rights have been reviewed. GitHub Pages must not be used to host a commercial SaaS or online business.
+The GitHub Actions build workflow is opt-in for scheduled research previews and uses only a dedicated `_research` or `_staging` database with the restricted `worker_rw` role through the protected `research` environment. It does not fall back to the production `DATABASE_URL` secret. Pages deployment remains disabled unless the repository approval variables are deliberately set after confirming the use is a non-commercial showcase and all source redistribution rights have been reviewed. GitHub Pages must not be used to host a commercial SaaS or online business.
 
 ## Conventions
 

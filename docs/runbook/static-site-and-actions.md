@@ -51,8 +51,9 @@ pip install -e "packages/macro-engine[test,parquet]"
 pip install -e "apps/worker[dev]"
 ```
 
-Set `DATABASE_URL`, `FRED_API_KEY`, and optionally
-`IMF_SDMX_SUBSCRIPTION_KEY`. The other legacy provider adapters are enabled by
+Set `DATABASE_URL` and `FRED_API_KEY`. IMF is disabled by default and
+requires both `ENABLE_IMF=true` and `IMF_SDMX_SUBSCRIPTION_KEY` after provider
+licensing and access approval. The other legacy provider adapters are enabled by
 default and use their current migrated implementations. Then:
 
 ```bash
@@ -68,19 +69,27 @@ To build from the database without fetching live data, run only
 
 ## GitHub Actions configuration
 
-The workflow is deliberately gated. Configure these repository secrets:
+The workflow is deliberately gated. Configure a GitHub Actions environment
+named `research` and require reviewer approval for deployments to that
+environment. Store the dedicated research database URL as the environment
+secret `RESEARCH_DATABASE_URL`, not as a repository-level production
+`DATABASE_URL`. The database name must end in `_research` or `_staging`;
+the workflow fails closed otherwise. The research environment must use the restricted worker_rw role and a
+database/branch separate from production; the workflow validates both the
+database suffix and the username before running.
 
-| Secret | Required | Purpose |
+| Secret (research environment) | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | Yes | Pooled runtime PostgreSQL connection |
+| `RESEARCH_DATABASE_URL` | Yes | Dedicated, non-production PostgreSQL connection |
 | `FRED_API_KEY` | For live ingestion | FRED/ALFRED API access |
-| `IMF_SDMX_SUBSCRIPTION_KEY` | Optional | Enables IMF provider adapter |
+| `IMF_SDMX_SUBSCRIPTION_KEY` | Only after approval | IMF SDMX access; secret presence alone does not enable IMF |
 
 The workflow uses these repository variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `ENABLE_SCHEDULED_RESEARCH_RUNS` | unset/false | Allows the weekday scheduled ingestion/build job to run |
+| `IMF_PROVIDER_APPROVED` | unset/false | Explicitly approves IMF use after licensing and provider-access review |
 | `MACRO_COCKPIT_NONCOMMERCIAL_SHOWCASE` | unset/false | Attests that the site is a non-commercial project/research showcase |
 | `PAGES_PUBLICATION_APPROVED` | unset/false | Enables Pages deployment after data-rights review |
 | `PUBLISH_RAW_SERIES` | unset/false | Enables raw provider-level series CSV/JSON exports |

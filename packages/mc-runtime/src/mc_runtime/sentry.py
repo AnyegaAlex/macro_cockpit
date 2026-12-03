@@ -34,21 +34,10 @@ def init_sentry(
             "mcp": {"inputs": False, "outputs": False},
             "database_query_data": False,
             "queues": False,
-            "stack_frame_variables": {"mode": "denylist"},
-            "http_headers": {
-                "request": {
-                    "mode": "denylist",
-                    "terms": ["forwarded", "-ip", "remote-", "via", "-user"],
-                },
-            },
-            "cookies": {
-                "mode": "denylist",
-                "terms": ["forwarded", "-ip", "remote-", "via", "-user"],
-            },
-            "url_query_params": {
-                "mode": "denylist",
-                "terms": ["forwarded", "-ip", "remote-", "via", "-user"],
-            },
+            "stack_frame_variables": False,
+            "http_headers": {"request": {"mode": "off"}},
+            "cookies": {"mode": "off"},
+            "url_query_params": {"mode": "off"},
         },
         traces_sample_rate=0.0,
     )

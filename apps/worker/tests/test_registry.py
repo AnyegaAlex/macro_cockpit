@@ -3,11 +3,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from macro_engine.legacy_dashboard import COMPOSITES
 from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ingest.registry import Registry, load_registry, sync_registry
+from app.publish.static_site import _legacy_id
 
 MANIFEST = Path(__file__).resolve().parents[3] / "packages" / "series-registry" / "series.json"
 
@@ -21,6 +23,16 @@ def test_shipped_manifest_is_valid() -> None:
     assert source_ids == {"fred", "yahoo", "bis", "imf", "cftc", "oecd"}
     assert all(s.vintage_method == "provider" for s in registry.series_for_source("fred"))
     assert all(s.vintage_method == "first_observed" for s in registry.series_for_source("yahoo"))
+
+
+def test_usd_composite_references_the_registered_yahoo_dollar_index() -> None:
+    registry = load_registry(MANIFEST)
+    dxy = next(item for item in registry.series if item.series_id == "yahoo.YF_DX-Y_NYB")
+    legacy_id = _legacy_id(dxy.source_id, "yahoo", dxy.series_id)
+    usd = next(item for item in COMPOSITES if item.name == "USD")
+
+    assert legacy_id == "YF_DX-Y_NYB"
+    assert any(component.series_id == legacy_id for component in usd.components)
 
 
 def _base() -> dict[str, object]:

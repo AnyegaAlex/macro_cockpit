@@ -117,7 +117,7 @@ class Settings:
     json_logs: bool = False
     offline: bool = False
     fred_workers: int = 6
-    enable_imf: bool = True
+    enable_imf: bool = False
     enable_cftc: bool = True
     enable_oecd: bool = True
     write_feature_store: bool = True
@@ -3157,7 +3157,7 @@ COMPOSITES: tuple[CompositeSpec, ...] = (
         ComponentSpec("DEXUSEU",     -1.0, "level"),
         ComponentSpec("DEXUSUK",     -1.0, "level"),
         ComponentSpec("DEXCHUS",      1.0, "level"),
-        ComponentSpec("YF_DX_Y_NYB",  1.0, "level"),
+        ComponentSpec("YF_DX-Y_NYB",  1.0, "level"),
     )),
     CompositeSpec("CURVE", (
         ComponentSpec("T10Y2Y", 1.0, "level"),
@@ -3294,7 +3294,15 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument("--archive-dir", type=Path, default=None,
                    help="Directory for immutable versioned HTML reports")
     p.add_argument("--fred-workers", type=int, default=None)
-    p.add_argument("--no-imf", action="store_true")
+    imf_options = p.add_mutually_exclusive_group()
+    imf_options.add_argument(
+        "--enable-imf",
+        dest="enable_imf",
+        action="store_true",
+        help="Enable IMF SDMX only after provider licensing and access approval.",
+    )
+    imf_options.add_argument("--no-imf", dest="enable_imf", action="store_false")
+    p.set_defaults(enable_imf=False)
     p.add_argument("--no-cftc", action="store_true")
     p.add_argument("--no-oecd", action="store_true")
     p.add_argument("--log-level", default="INFO",
@@ -3311,7 +3319,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     overrides: dict[str, Any] = {
         "log_level": args.log_level, "json_logs": args.json_logs,
         "offline": args.offline,
-        "enable_imf": not args.no_imf,
+        "enable_imf": args.enable_imf,
         "enable_cftc": not args.no_cftc,
         "enable_oecd": not args.no_oecd,
     }

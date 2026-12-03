@@ -5,8 +5,70 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from macro_engine.legacy_dashboard import Observation, Series
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.publish.static_site import export_research_outputs
+from app.publish.static_site import export_research_outputs, load_vintage_series
+
+
+async def test_load_vintage_series_filters_observation_and_vintage_dates(
+    engine: AsyncEngine,
+) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                """
+                INSERT INTO source (source_id, name, api_endpoint, rate_limit_per_min)
+                VALUES ('test', 'Test source', 'https://example.invalid', 60)
+                """
+            )
+        )
+        await conn.execute(
+            text(
+                """
+                INSERT INTO series (
+                    series_id, source_id, source_code, name, unit, frequency,
+                    seasonal_adj, geography, category, vintage_method
+                )
+                VALUES (
+                    'test.PIT_TEST', 'test', 'PIT_TEST', 'PIT test series', 'idx',
+                    'D', 'NA', 'global', 'test', 'provider'
+                )
+                """
+            )
+        )
+        run_id = (
+            await conn.execute(
+                text("INSERT INTO ingestion_run (source_id) VALUES ('test') RETURNING run_id")
+            )
+        ).scalar_one()
+        await conn.execute(
+            text(
+                """
+                INSERT INTO observation (
+                    series_id, obs_date, vintage_date, value, ingestion_run_id
+                )
+                VALUES
+                    ('test.PIT_TEST', '2026-12-01', '2026-12-01', 10, :run_id),
+                    ('test.PIT_TEST', '2026-12-01', '2026-12-02', 11, :run_id),
+                    ('test.PIT_TEST', '2026-12-01', '2026-12-04', 12, :run_id),
+                    ('test.PIT_TEST', '2026-12-02', '2026-12-02', 20, :run_id),
+                    ('test.PIT_TEST', '2026-12-04', '2026-12-02', 99, :run_id)
+                """
+            ),
+            {"run_id": run_id},
+        )
+
+    series_by_id, latest = await load_vintage_series(engine, as_of=date(2026, 12, 3))
+
+    loaded = series_by_id["PIT_TEST"].values
+    assert [(item.date.date(), item.value) for item in loaded] == [
+        (date(2026, 12, 1), 11.0),
+        (date(2026, 12, 2), 20.0),
+    ]
+    assert latest[0]["observation_date"] == "2026-12-02"
+    assert latest[0]["vintage_date"] == "2026-12-02"
+    assert latest[0]["value"] == 20.0
 
 
 def test_static_export_writes_manifest_and_downloadable_snapshots(tmp_path: Path) -> None:

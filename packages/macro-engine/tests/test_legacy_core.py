@@ -12,6 +12,7 @@ from macro_engine.legacy_dashboard import (
     Rule,
     Series,
     Tier,
+    _parse_args,
     apply_transform,
     classify_regime,
     compute_risk_on_score,
@@ -101,3 +102,12 @@ def test_fresh_observations_can_fire_alerts() -> None:
     alerts = evaluate_rules([rule], {"VIXCLS": fresh}, as_of=as_of)
     assert len(alerts) == 1
     assert alerts[0].fired == list(rule.conditions)
+
+
+def test_legacy_cli_keeps_imf_disabled_unless_explicitly_enabled() -> None:
+    assert _parse_args([]).enable_imf is False
+    assert _parse_args(["--enable-imf"]).enable_imf is True
+    assert _parse_args(["--no-imf"]).enable_imf is False
+
+    with pytest.raises(SystemExit):
+        _parse_args(["--enable-imf", "--no-imf"])
