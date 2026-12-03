@@ -243,9 +243,7 @@ async def test_invalid_vintage_date_is_rejected(make_client: Factory) -> None:
 
 
 async def test_empty_vintage_list_is_rejected(make_client: Factory) -> None:
-    source = _source(
-        make_client(lambda r: httpx.Response(200, json=_vintages_response([])))
-    )
+    source = _source(make_client(lambda r: httpx.Response(200, json=_vintages_response([]))))
     with pytest.raises(SourceError, match="no vintage dates"):
         await source.fetch("DGS10")
 
@@ -257,9 +255,7 @@ async def test_numeric_series_ids_use_xml_safe_vintage_column_prefix(
     rows = source._normalize_vintage_matrix(
         "123ABC", [{"date": "2024-01-01", "_123ABC_20240202": "1.25"}]
     )
-    assert rows == [
-        {"date": "2024-01-01", "realtime_start": "2024-02-02", "value": "1.25"}
-    ]
+    assert rows == [{"date": "2024-01-01", "realtime_start": "2024-02-02", "value": "1.25"}]
 
 
 async def test_invalid_vintage_column_is_rejected(make_client: Factory) -> None:
