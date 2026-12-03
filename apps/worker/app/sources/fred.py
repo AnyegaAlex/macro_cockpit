@@ -2,7 +2,7 @@
 
 Fetch the series' actual vintage dates first, then request observations in
 bounded batches using FRED's vintage_dates parameter. This keeps each
-request below FRED's 2,000-vintage JSON limit without narrowing real-time
+request below FRED's vintage-date limit without narrowing real-time
 windows (which can clip realtime_start and create false vintage dates).
 
 The API's output_type=1 response is deliberately retained: it is the tall
@@ -25,7 +25,8 @@ from app.sources.base import Observation, ParsedRow, ParsedSeries, Source
 DEFAULT_BASE_URL = "https://api.stlouisfed.org/fred"
 MAX_PAGE_LIMIT = 100_000
 VINTAGE_DATES_PAGE_LIMIT = 10_000
-MAX_VINTAGE_DATES_PER_REQUEST = 2_000
+# Stay well below FRED's 2,000-date JSON ceiling and avoid oversized GET URLs.
+MAX_VINTAGE_DATES_PER_REQUEST = 500
 
 
 class FredSource(Source):
@@ -116,7 +117,7 @@ class FredSource(Source):
     async def _fetch_observation_batch(
         self, source_code: str, vintage_dates: list[str]
     ) -> list[dict[str, Any]]:
-        """Fetch all observation pages for one <=2,000-date vintage batch."""
+        """Fetch all observation pages for one bounded vintage-date batch."""
         pages: list[dict[str, Any]] = []
         expected: int | None = None
         offset = 0
