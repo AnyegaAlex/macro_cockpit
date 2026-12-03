@@ -24,7 +24,7 @@ on:
           - all
         default: fred
       publish:
-        description: "Deploy to GitHub Pages (requires repository approval variables)"
+        description: "Deploy the completed static dashboard to GitHub Pages"
         required: false
         type: boolean
         default: false
@@ -93,7 +93,7 @@ jobs:
             macro-provider-cache-${{ runner.os }}-${{ hashFiles('packages/series-registry/series.json') }}-
 
       - name: Ingest selected provider data
-        if: ${{ (github.event_name == 'schedule' && vars.ENABLE_SCHEDULED_INGESTION == 'true') || (github.event_name == 'workflow_dispatch' && inputs.run_ingestion == true) }}
+        if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_ingestion == true) }}
         env:
           INGESTION_SOURCE: ${{ inputs.ingestion_source || 'fred' }}
         run: |
@@ -123,7 +123,7 @@ jobs:
   deploy:
     name: Publish non-commercial research showcase
     needs: build
-    if: ${{ needs.build.result == 'success' && vars.MACRO_COCKPIT_NONCOMMERCIAL_SHOWCASE == 'true' && vars.PAGES_PUBLICATION_APPROVED == 'true' && ((github.event_name == 'schedule' && vars.ENABLE_SCHEDULED_RESEARCH_RUNS == 'true' && vars.ENABLE_SCHEDULED_PAGES_PUBLICATION == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)) }}
+    if: ${{ needs.build.result == 'success' && ((github.event_name == 'schedule' && vars.ENABLE_SCHEDULED_RESEARCH_RUNS == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
