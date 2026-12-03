@@ -87,7 +87,8 @@ class FredSource(Source):
             count = page.get("count")
             if not isinstance(values, list) or not isinstance(count, int):
                 raise SourceError(
-                    f"FRED vintage-date response for {source_code} is missing vintage_dates or count"
+                    f"FRED vintage-date response for {source_code} is missing "
+                    "vintage_dates or count"
                 )
             if expected is None:
                 expected = count
