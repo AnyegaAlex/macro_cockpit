@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 import httpx
 import pytest
@@ -65,7 +66,7 @@ def _handler(request: httpx.Request) -> httpx.Response:
     return _handler_for_fixture(request, fixture)
 
 
-def _handler_for_fixture(request: httpx.Request, fixture: dict[str, object]) -> httpx.Response:
+def _handler_for_fixture(request: httpx.Request, fixture: dict[str, Any]) -> httpx.Response:
     if request.url.path.endswith("/series/vintagedates"):
         observations = fixture["observations"]
         vintage_dates = sorted({row["realtime_start"] for row in observations})
