@@ -256,9 +256,7 @@ async def run_source_sync(
 
     await asyncio.gather(*(process(series) for series in series_list))
     ordered_results = [
-        results_by_id[item.series_id]
-        for item in series_list
-        if item.series_id in results_by_id
+        results_by_id[item.series_id] for item in series_list if item.series_id in results_by_id
     ]
     summary = RunSummary(
         run_id=run_id,
