@@ -126,6 +126,56 @@ async def test_first_run_inserts_every_vintage(engine: AsyncEngine, make_client:
     assert await _scalar(engine, "SELECT count(*) FROM observation") == 8
 
 
+async def test_interrupted_run_resumes_only_incomplete_series(
+    engine: AsyncEngine, make_client: Factory
+) -> None:
+    detail = {
+        "series": [
+            {
+                "series_id": "fred.PAYEMS",
+                "status": "succeeded",
+                "rows_fetched": 6,
+                "rows_skipped_missing": 0,
+                "rows_skipped_future": 0,
+                "rows_inserted": 6,
+                "error": None,
+            }
+        ]
+    }
+    async with engine.begin() as conn:
+        run_id = (
+            await conn.execute(
+                text(
+                    "INSERT INTO ingestion_run (source_id, series_requested, detail) "
+                    "VALUES ('fred', 2, CAST(:detail AS jsonb)) RETURNING run_id"
+                ),
+                {"detail": json.dumps(detail)},
+            )
+        ).scalar_one()
+
+    requested_codes: list[str] = []
+
+    def tracking_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/vintagedates"):
+            requested_codes.append(request.url.params["series_id"])
+        return _handler(request)
+
+    summary = await run_source_sync(
+        engine,
+        _source(make_client, tracking_handler),
+        REGISTRY,
+        requested=None,
+        today=TODAY,
+        max_concurrency=2,
+    )
+
+    assert summary.run_id == run_id
+    assert summary.status == "succeeded"
+    assert requested_codes == ["DGS10"]
+    assert [result.series_id for result in summary.results] == ["fred.PAYEMS", "fred.DGS10"]
+    assert await _scalar(engine, "SELECT count(*) FROM ingestion_run") == 1
+
+
 async def test_second_run_is_idempotent(engine: AsyncEngine, make_client: Factory) -> None:
     source = _source(make_client, _handler)
     await run_source_sync(engine, source, REGISTRY, requested=None, today=TODAY)
