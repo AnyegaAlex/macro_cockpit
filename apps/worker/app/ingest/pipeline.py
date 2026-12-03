@@ -1,7 +1,8 @@
-"""fetch -> parse -> validate -> insert, one series at a time, with a recorded run."""
+"""fetch -> parse -> validate -> insert, with durable per-series progress."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Sequence
@@ -61,8 +62,47 @@ def select_series(
     return selected
 
 
-async def _open_run(engine: AsyncEngine, source_id: str, series_requested: int) -> int:
+def _restore_results(detail: object) -> dict[str, SeriesResult]:
+    """Restore durable per-series progress from an unfinished run."""
+    if not isinstance(detail, dict):
+        return {}
+    entries = detail.get("series")
+    if not isinstance(entries, list):
+        return {}
+    restored: dict[str, SeriesResult] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            result = SeriesResult(**entry)
+        except (TypeError, ValueError):
+            continue
+        restored[result.series_id] = result
+    return restored
+
+
+async def _open_or_resume_run(
+    engine: AsyncEngine, source_id: str, series_requested: int
+) -> tuple[int, dict[str, SeriesResult]]:
+    """Resume the latest interrupted run for this provider, otherwise create a run."""
     async with engine.begin() as conn:
+        existing = (
+            await conn.execute(
+                text(
+                    """
+                    SELECT run_id, detail
+                    FROM ingestion_run
+                    WHERE source_id = :source_id AND status = 'running'
+                    ORDER BY started_at DESC
+                    LIMIT 1
+                    """
+                ),
+                {"source_id": source_id},
+            )
+        ).first()
+        if existing is not None:
+            return int(existing.run_id), _restore_results(existing.detail)
+
         result = await conn.execute(
             text(
                 """
@@ -73,7 +113,19 @@ async def _open_run(engine: AsyncEngine, source_id: str, series_requested: int) 
             ),
             {"source_id": source_id, "series_requested": series_requested},
         )
-        return int(result.scalar_one())
+        return int(result.scalar_one()), {}
+
+
+async def _persist_progress(
+    engine: AsyncEngine, run_id: int, results: Sequence[SeriesResult]
+) -> None:
+    """Persist each completed series so a terminated runner can resume safely."""
+    detail = json.dumps({"series": [asdict(result) for result in results]})
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE ingestion_run SET detail = CAST(:detail AS jsonb) WHERE run_id = :run_id"),
+            {"detail": detail, "run_id": run_id},
+        )
 
 
 async def _close_run(engine: AsyncEngine, summary: RunSummary, source_id: str) -> None:
@@ -151,36 +203,66 @@ async def run_source_sync(
     *,
     requested: Sequence[str] | None,
     today: date,
+    max_concurrency: int = 1,
 ) -> RunSummary:
-    """Sync every selected series and record the run.
+    """Sync selected series with durable progress and bounded parallel requests.
 
-    A failure in one series is logged, reported to Sentry, recorded on the run, and does not
-    stop the remaining series. The returned status is "failed" if any series failed.
+    Successfully completed series are skipped when resuming an interrupted provider run.
+    Each series is committed independently, so a later cancellation cannot roll back prior work.
     """
+    if max_concurrency < 1:
+        raise ValueError("max_concurrency must be at least 1")
     series_list = select_series(registry, source.source_id, requested)
     async with engine.begin() as conn:
         await sync_registry(conn, registry)
-    run_id = await _open_run(engine, source.source_id, len(series_list))
-    summary = RunSummary(run_id=run_id, status="succeeded")
+    run_id, results_by_id = await _open_or_resume_run(engine, source.source_id, len(series_list))
+    semaphore = asyncio.Semaphore(max_concurrency)
+    progress_lock = asyncio.Lock()
 
-    for series in series_list:
-        try:
-            result = await _sync_one(engine, source, series, run_id, today)
-        except Exception as exc:
-            sentry_sdk.capture_exception(exc)
-            logger.exception(
-                "series sync failed", extra={"series_id": series.series_id, "run_id": run_id}
-            )
-            result = SeriesResult(
-                series_id=series.series_id,
-                status="failed",
-                error=f"{type(exc).__name__}: {exc}"[:_MAX_ERROR_CHARS],
-            )
-            summary.status = "failed"
-        else:
-            logger.info("series synced", extra={**asdict(result), "run_id": run_id})
-        summary.results.append(result)
+    async def process(series: SeriesDef) -> None:
+        if results_by_id.get(series.series_id, None) is not None:
+            previous = results_by_id[series.series_id]
+            if previous.status == "succeeded":
+                logger.info(
+                    "series already completed; skipping on resume",
+                    extra={"series_id": series.series_id, "run_id": run_id},
+                )
+                return
+        async with semaphore:
+            try:
+                result = await _sync_one(engine, source, series, run_id, today)
+            except Exception as exc:
+                sentry_sdk.capture_exception(exc)
+                logger.exception(
+                    "series sync failed",
+                    extra={"series_id": series.series_id, "run_id": run_id},
+                )
+                result = SeriesResult(
+                    series_id=series.series_id,
+                    status="failed",
+                    error=f"{type(exc).__name__}: {exc}"[:_MAX_ERROR_CHARS],
+                )
+            else:
+                logger.info("series synced", extra={**asdict(result), "run_id": run_id})
 
+        async with progress_lock:
+            results_by_id[series.series_id] = result
+            ordered = [
+                results_by_id[item.series_id]
+                for item in series_list
+                if item.series_id in results_by_id
+            ]
+            await _persist_progress(engine, run_id, ordered)
+
+    await asyncio.gather(*(process(series) for series in series_list))
+    ordered_results = [
+        results_by_id[item.series_id] for item in series_list if item.series_id in results_by_id
+    ]
+    summary = RunSummary(
+        run_id=run_id,
+        status="failed" if any(r.status == "failed" for r in ordered_results) else "succeeded",
+        results=ordered_results,
+    )
     await _close_run(engine, summary, source.source_id)
     logger.info(
         "run finished",

@@ -12,6 +12,8 @@ realtime_start to the requested window and create false vintage dates.
 
 from __future__ import annotations
 
+import asyncio
+import time
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -27,7 +29,7 @@ DEFAULT_BASE_URL = "https://api.stlouisfed.org/fred"
 MAX_PAGE_LIMIT = 100_000
 VINTAGE_DATES_PAGE_LIMIT = 10_000
 # Stay well below FRED's 2,000-date JSON ceiling and avoid oversized GET URLs.
-MAX_VINTAGE_DATES_PER_REQUEST = 500
+MAX_VINTAGE_DATES_PER_REQUEST = 100
 
 
 class FredSource(Source):
@@ -44,6 +46,7 @@ class FredSource(Source):
         page_limit: int = MAX_PAGE_LIMIT,
         max_attempts: int = 4,
         retry_wait_seconds: float = 2.0,
+        min_request_interval_seconds: float = 0.6,
     ) -> None:
         if not api_key:
             raise ValueError("FRED api_key is empty")
@@ -55,6 +58,11 @@ class FredSource(Source):
         self._page_limit = page_limit
         self._max_attempts = max_attempts
         self._retry_wait_seconds = retry_wait_seconds
+        if min_request_interval_seconds < 0:
+            raise ValueError("min_request_interval_seconds cannot be negative")
+        self._min_request_interval_seconds = min_request_interval_seconds
+        self._request_lock = asyncio.Lock()
+        self._next_request_at = 0.0
 
     async def fetch(self, source_code: str) -> list[dict[str, Any]]:
         """Fetch every vintage in bounded batches, preserving original dates."""
@@ -200,6 +208,12 @@ class FredSource(Source):
     async def _request_json(
         self, endpoint: str, params: dict[str, str], source_code: str
     ) -> dict[str, Any]:
+        async with self._request_lock:
+            delay = self._next_request_at - time.monotonic()
+            if delay > 0:
+                await asyncio.sleep(delay)
+            self._next_request_at = time.monotonic() + self._min_request_interval_seconds
+
         try:
             response = await self._client.get(f"{self._base_url}/{endpoint}", params=params)
         except httpx.TransportError as exc:

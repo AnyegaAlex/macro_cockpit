@@ -18,7 +18,13 @@ VINTAGES = ["2024-02-02", "2024-03-08", "2024-04-05"]
 
 
 def _source(client: httpx.AsyncClient, **kwargs: object) -> FredSource:
-    return FredSource(api_key=API_KEY, client=client, retry_wait_seconds=0.0, **kwargs)  # type: ignore[arg-type]
+    return FredSource(
+        api_key=API_KEY,
+        client=client,
+        retry_wait_seconds=0.0,
+        min_request_interval_seconds=0.0,
+        **kwargs,  # type: ignore[arg-type]
+    )
 
 
 def _vintages_response(values: list[str] | None = None) -> dict[str, object]:
@@ -105,9 +111,9 @@ async def test_fetch_splits_large_vintage_lists_into_bounded_batches(
     source = _source(make_client(handler))
     pages = await source.fetch("DGS10")
 
-    assert len(pages) == 5
-    assert len(observation_batches) == 5
-    assert [len(batch) for batch in observation_batches] == [500, 500, 500, 500, 1]
+    assert len(pages) == 21
+    assert len(observation_batches) == 21
+    assert [len(batch) for batch in observation_batches] == [100] * 20 + [1]
     assert all(len(batch) <= MAX_VINTAGE_DATES_PER_REQUEST for batch in observation_batches)
     assert [value for batch in observation_batches for value in batch] == vintage_dates
 

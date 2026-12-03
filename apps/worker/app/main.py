@@ -66,7 +66,10 @@ async def _sync_fred(settings: WorkerSettings, requested: Sequence[str] | None) 
     registry = load_registry(settings.series_registry_path)
     engine = create_engine(settings.database_url, use_null_pool=True)
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0),
+            limits=httpx.Limits(max_connections=3, max_keepalive_connections=3),
+        ) as client:
             source = FredSource(
                 api_key=settings.fred_api_key, client=client, base_url=settings.fred_base_url
             )
@@ -76,6 +79,7 @@ async def _sync_fred(settings: WorkerSettings, requested: Sequence[str] | None) 
                 registry,
                 requested=requested,
                 today=datetime.now(UTC).date(),
+                max_concurrency=3,
             )
     finally:
         await engine.dispose()
@@ -96,7 +100,10 @@ async def _sync_all(settings: WorkerSettings, requested_sources: Sequence[str] |
     try:
         if not selected or "fred" in selected:
             if settings.fred_api_key:
-                async with httpx.AsyncClient(timeout=30.0) as client:
+                async with httpx.AsyncClient(
+                    timeout=httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0),
+                    limits=httpx.Limits(max_connections=3, max_keepalive_connections=3),
+                ) as client:
                     fred = FredSource(
                         api_key=settings.fred_api_key,
                         client=client,
@@ -104,7 +111,12 @@ async def _sync_all(settings: WorkerSettings, requested_sources: Sequence[str] |
                     )
                     summaries.append(
                         await run_source_sync(
-                            engine, fred, registry, requested=None, today=datetime.now(UTC).date()
+                            engine,
+                            fred,
+                            registry,
+                            requested=None,
+                            today=datetime.now(UTC).date(),
+                            max_concurrency=3,
                         )
                     )
             else:

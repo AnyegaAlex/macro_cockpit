@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
@@ -11,7 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ingest.pipeline import run_source_sync, select_series
-from app.ingest.registry import Registry
+from app.ingest.registry import Registry, sync_registry
 from app.sources.fred import FredSource
 from tests.conftest import load_fixture
 
@@ -105,7 +106,12 @@ def _handler_for_fixture(request: httpx.Request, fixture: dict[str, Any]) -> htt
 
 
 def _source(make_client: Factory, handler: Callable[[httpx.Request], httpx.Response]) -> FredSource:
-    return FredSource(api_key="k", client=make_client(handler), retry_wait_seconds=0.0)
+    return FredSource(
+        api_key="k",
+        client=make_client(handler),
+        retry_wait_seconds=0.0,
+        min_request_interval_seconds=0.0,
+    )
 
 
 async def _scalar(engine: AsyncEngine, sql: str) -> object:
@@ -124,6 +130,57 @@ async def test_first_run_inserts_every_vintage(engine: AsyncEngine, make_client:
     assert by_id["fred.DGS10"].rows_inserted == 2
     assert by_id["fred.DGS10"].rows_skipped_missing == 1
     assert await _scalar(engine, "SELECT count(*) FROM observation") == 8
+
+
+async def test_interrupted_run_resumes_only_incomplete_series(
+    engine: AsyncEngine, make_client: Factory
+) -> None:
+    detail = {
+        "series": [
+            {
+                "series_id": "fred.PAYEMS",
+                "status": "succeeded",
+                "rows_fetched": 6,
+                "rows_skipped_missing": 0,
+                "rows_skipped_future": 0,
+                "rows_inserted": 6,
+                "error": None,
+            }
+        ]
+    }
+    async with engine.begin() as conn:
+        await sync_registry(conn, REGISTRY)
+        run_id = (
+            await conn.execute(
+                text(
+                    "INSERT INTO ingestion_run (source_id, series_requested, detail) "
+                    "VALUES ('fred', 2, CAST(:detail AS jsonb)) RETURNING run_id"
+                ),
+                {"detail": json.dumps(detail)},
+            )
+        ).scalar_one()
+
+    requested_codes: list[str] = []
+
+    def tracking_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/vintagedates"):
+            requested_codes.append(request.url.params["series_id"])
+        return _handler(request)
+
+    summary = await run_source_sync(
+        engine,
+        _source(make_client, tracking_handler),
+        REGISTRY,
+        requested=None,
+        today=TODAY,
+        max_concurrency=2,
+    )
+
+    assert summary.run_id == run_id
+    assert summary.status == "succeeded"
+    assert requested_codes == ["DGS10"]
+    assert [result.series_id for result in summary.results] == ["fred.PAYEMS", "fred.DGS10"]
+    assert await _scalar(engine, "SELECT count(*) FROM ingestion_run") == 1
 
 
 async def test_second_run_is_idempotent(engine: AsyncEngine, make_client: Factory) -> None:
