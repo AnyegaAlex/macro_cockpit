@@ -167,6 +167,6 @@ add a fixture based test, and write `docs/sources/<source>.md`.
 
 - Better Stack log drain and uptime monitor. Point the monitor at `GET /health` (does not touch the
   database). Do not use `/health/ready` for a 3 minute monitor because it wakes Neon each time.
-- Sentry projects. Create one per service and set `SENTRY_DSN`.
+- Sentry projects. Create one per service and set `SENTRY_DSN`. The shared runtime explicitly disables user identity, request/response bodies, GraphQL and AI payloads, database query data, and queue payloads; it retains denylist scrubbing for stack-frame variables, headers, cookies, and URL query parameters. Keep the `data_collection` settings in `mc_runtime.sentry` aligned with the reviewed PII policy.
 - API deployment workflow. Waiting on the API host decision (Koyeb or Cloud Run).
 - Authentication. The API is unauthenticated until Phase 6 and serves public series only.
