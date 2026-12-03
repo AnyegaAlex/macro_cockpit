@@ -27,3 +27,5 @@ site/data/
 site/reports/
 !site/index.html
 !site/assets/
+.neon
+node_modules/

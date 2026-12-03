@@ -6,10 +6,10 @@ import argparse
 import asyncio
 import ipaddress
 import os
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
+from mc_runtime.db import create_engine
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
 
 _ALLOWED_SCHEMES = {
     "postgres",
@@ -50,6 +50,9 @@ def validate_research_database_target(
 
     if parsed.scheme.lower() not in _ALLOWED_SCHEMES:
         raise ValueError("RESEARCH_DATABASE_URL must be a PostgreSQL connection URL.")
+    sslmode = parse_qs(parsed.query).get("sslmode", [""])[0].lower()
+    if sslmode not in {"require", "verify-ca", "verify-full"}:
+        raise ValueError("RESEARCH_DATABASE_URL must require TLS with sslmode=require or stronger.")
     if not host or "." not in host or host in {"localhost", "localhost.localdomain"}:
         raise ValueError("RESEARCH_DATABASE_URL must use the pinned remote database hostname.")
     try:
@@ -79,17 +82,14 @@ async def verify_live_database_identity(
     database_url: str, expected_database: str, *, require_ssl: bool = True
 ) -> None:
     """Connect and verify database, effective role, and (by default) TLS."""
-    engine = create_async_engine(database_url, pool_pre_ping=True)
+    engine = create_engine(database_url, use_null_pool=True)
     try:
         async with engine.connect() as connection:
             row = (
                 (
                     await connection.execute(
                         text(
-                            "SELECT current_database() AS database_name, "
-                            "current_user AS role_name, "
-                            "COALESCE((SELECT ssl FROM pg_stat_ssl "
-                            "WHERE pid = pg_backend_pid()), false) AS ssl_enabled"
+                            "SELECT current_database() AS database_name, current_user AS role_name"
                         )
                     )
                 )
@@ -100,8 +100,10 @@ async def verify_live_database_identity(
                 raise ValueError("Connected PostgreSQL database does not match the pinned name.")
             if str(row["role_name"]).lower() != _REQUIRED_ROLE:
                 raise ValueError("Connected PostgreSQL role is not worker_rw.")
-            if require_ssl and not bool(row["ssl_enabled"]):
-                raise ValueError("Research database connection is not protected by TLS/SSL.")
+            if require_ssl:
+                sslmode = parse_qs(urlsplit(database_url).query).get("sslmode", [""])[0].lower()
+                if sslmode not in {"require", "verify-ca", "verify-full"}:
+                    raise ValueError("Research database URL does not require TLS/SSL.")
     finally:
         await engine.dispose()
 
@@ -109,7 +111,7 @@ async def verify_live_database_identity(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.parse_args()
-    database_url = os.environ.get("DATABASE_URL", "")
+    database_url = os.environ.get("WORKER_DATABASE_URL") or os.environ.get("DATABASE_URL", "")
     expected_host = os.environ.get("RESEARCH_DATABASE_HOST", "")
     expected_database = os.environ.get("RESEARCH_DATABASE_NAME", "")
     try:

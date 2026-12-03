@@ -7,6 +7,8 @@ import pandas as pd
 import pytest
 from macro_engine.legacy_dashboard import (
     FRED_SERIES,
+    ComponentSpec,
+    CompositeSpec,
     Condition,
     Observation,
     Rule,
@@ -14,6 +16,7 @@ from macro_engine.legacy_dashboard import (
     Tier,
     _parse_args,
     apply_transform,
+    build_composite_panel,
     classify_regime,
     compute_risk_on_score,
     evaluate_rules,
@@ -111,3 +114,33 @@ def test_legacy_cli_keeps_imf_disabled_unless_explicitly_enabled() -> None:
 
     with pytest.raises(SystemExit):
         _parse_args(["--enable-imf", "--no-imf"])
+
+
+def test_composite_panel_handles_timezone_aware_database_observations() -> None:
+    start = datetime(2018, 1, 31, tzinfo=UTC)
+    observations = [
+        Observation(start + timedelta(days=30 * index), 100.0 + index) for index in range(108)
+    ]
+    series = Series(
+        id="TEST_SERIES",
+        label="Test series",
+        frequency="M",
+        unit="index",
+        source="test",
+        values=observations,
+    )
+    spec = CompositeSpec(
+        name="TEST",
+        components=(ComponentSpec("TEST_SERIES", transform="level"),),
+    )
+
+    panel = build_composite_panel(
+        spec,
+        {"TEST_SERIES": series},
+        cutoff=pd.Timestamp("2026-12-03"),
+        start_date=pd.Timestamp("1990-01-01"),
+    )
+
+    assert panel is not None
+    assert not panel.frame.empty
+    assert panel.frame.index.tz is not None

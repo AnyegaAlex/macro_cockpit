@@ -50,19 +50,22 @@ pip install -e "packages/mc-runtime[testing]" -e "packages/macro-engine[test,par
 (cd apps/worker && pytest)
 ```
 
-The api and worker both use a top level package named `app`, so each needs its own virtualenv.
+The API reads `API_DATABASE_URL`; the worker reads `WORKER_DATABASE_URL`. Both retain `DATABASE_URL` as a compatibility fallback. Use pooled URLs for runtime traffic and `DATABASE_URL_DIRECT` only for migrations and administrative tasks. The API role is read-only; the worker role has only the ingestion and bounded archive permissions it needs. The api and worker both use a top level package named `app`, so each needs its own virtualenv.
 The test fixtures run `alembic downgrade base` then `upgrade head` on `TEST_DATABASE_URL`.
 That destroys all data in it, so the database name must contain "test".
 
 Run the services against a migrated database:
 
 ```bash
-export DATABASE_URL_DIRECT=postgresql://USER:PASSWORD@localhost:5432/cockpit
+export DATABASE_URL_DIRECT=postgresql://OWNER:PASSWORD@HOST/cockpit_research?sslmode=require
 alembic -c infra/migrations/alembic.ini upgrade head
 
-export DATABASE_URL=$DATABASE_URL_DIRECT FRED_API_KEY=...
+# Runtime URLs must use the pooled endpoint and their dedicated least-privilege roles.
+export API_DATABASE_URL=postgresql://api_rw:PASSWORD@HOST-pooler/cockpit_research?sslmode=require
+export WORKER_DATABASE_URL=postgresql://worker_rw:PASSWORD@HOST-pooler/cockpit_research?sslmode=require
+export DATABASE_URL=$WORKER_DATABASE_URL FRED_API_KEY=...
 (cd apps/worker && python -m app.main sync-fred)
-(cd apps/api && uvicorn app.main:create_app --factory --port 8080)
+(cd apps/api && API_DATABASE_URL="$API_DATABASE_URL" uvicorn app.main:create_app --factory --port 8080)
 ```
 
 ## Macro research and static site

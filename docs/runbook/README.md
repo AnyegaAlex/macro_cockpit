@@ -7,7 +7,9 @@ worked. Phase 0 procedures only: provision, migrate, ingest, back up and restore
 
 | Variable | Used by | Notes |
 |---|---|---|
-| `DATABASE_URL` | api, worker | Neon pooled URL (host contains `-pooler`), role `api_rw` or `worker_rw`. |
+| `API_DATABASE_URL` | api | Neon pooled URL (host contains `-pooler`), role `api_rw`; read-only. |
+| `WORKER_DATABASE_URL` | worker | Neon pooled URL, role `worker_rw`; ingestion and archive writes. |
+| `DATABASE_URL` | worker CLI, legacy fallback | Prefer `WORKER_DATABASE_URL`; do not use the worker role for the API. |
 | `DATABASE_URL_DIRECT` | alembic, backup scripts, roles.sql | Neon direct URL, owner role. Alembic refuses a pooled host. |
 | `TEST_DATABASE_URL` | pytest | Database name must contain "test". Wiped by tests. |
 | `FRED_API_KEY` | worker | Never logged. |
@@ -32,8 +34,9 @@ worked. Phase 0 procedures only: provision, migrate, ingest, back up and restore
      -v api_password="$API_PW" -v worker_password="$WORKER_PW" -f infra/sql/roles.sql
    ```
 
-5. Build the runtime URLs from the pooled host: `postgresql://worker_rw:$WORKER_PW@<pooled-host>/<db>?sslmode=require`
-   and the same with `api_rw`. Store them in the host's secret manager, never in git.
+5. Build two runtime URLs from the pooled host: `WORKER_DATABASE_URL=postgresql://worker_rw:$WORKER_PW@<pooled-host>/<db>?sslmode=require`
+   and `API_DATABASE_URL=postgresql://api_rw:$API_PW@<pooled-host>/<db>?sslmode=require`.
+   Store them in the respective service secret managers, never in git.
 6. Re-run `roles.sql` after any migration that adds a table.
 
 Check: `psql "<api_rw url>" -c "SELECT count(*) FROM series"` succeeds and
@@ -61,27 +64,27 @@ Manual run:
 
 ```bash
 cd apps/worker
-DATABASE_URL=<worker_rw url> FRED_API_KEY=... python -m app.main sync-fred
+WORKER_DATABASE_URL=<worker_rw url> FRED_API_KEY=... python -m app.main sync-fred
 python -m app.main sync-fred --series DGS10 --series fred.PAYEMS   # subset
 ```
 
 The command exits non-zero if any series failed. Runs are idempotent: re-running inserts only new
 vintages.
 
-Scheduled run (Cloud Run job plus Cloud Scheduler). The deploy workflow creates the jobs
-`cockpit-worker-sync` and `cockpit-worker-cost`. Create the schedules once:
+Automated research runs use `.github/workflows/ingest-and-publish.yml` on GitHub Actions.
+The workflow builds the static research site daily at 07:15 Africa/Nairobi, including weekends,
+when `ENABLE_SCHEDULED_RESEARCH_RUNS=true` in the `research` environment.
 
-```bash
-gcloud scheduler jobs create http cockpit-sync-daily --location REGION --schedule "0 23 * * *" \
-  --uri "https://run.googleapis.com/v2/projects/PROJECT/locations/REGION/jobs/cockpit-worker-sync:run" \
-  --http-method POST --oauth-service-account-email SCHEDULER_SA
-gcloud scheduler jobs create http cockpit-cost-daily --location REGION --schedule "30 23 * * *" \
-  --uri "https://run.googleapis.com/v2/projects/PROJECT/locations/REGION/jobs/cockpit-worker-cost:run" \
-  --http-method POST --oauth-service-account-email SCHEDULER_SA
-```
-
-Daily keeps Neon compute low. The Cloud Run and Scheduler commands were not run in Phase 0; verify
-them on first use.
+Provider ingestion is a separate opt-in. Set `ENABLE_SCHEDULED_INGESTION=true` only when scheduled
+provider fetching is approved. It defaults to disabled, so the daily build reads the existing
+research database without automatically contacting providers. Manual workflow dispatch retains the
+`run_ingestion` and `ingestion_source` inputs. Raw-series export requires both
+`PUBLISH_RAW_SERIES=true` and `RAW_SERIES_PUBLICATION_APPROVED=true`; leave the approval gate unset
+until redistribution rights have been reviewed. Scheduled Pages publication has an additional
+opt-in gate, `ENABLE_SCHEDULED_PAGES_PUBLICATION=true`, and also requires the non-commercial
+showcase and Pages approval variables. Leave that gate unset until public output and publication
+approvals have been reviewed. Manual publication still requires an explicit `publish=true` dispatch
+input and the existing approval variables.
 
 Check the last runs:
 
@@ -168,5 +171,5 @@ add a fixture based test, and write `docs/sources/<source>.md`.
 - Better Stack log drain and uptime monitor. Point the monitor at `GET /health` (does not touch the
   database). Do not use `/health/ready` for a 3 minute monitor because it wakes Neon each time.
 - Sentry projects. Create one per service and set `SENTRY_DSN`. The shared runtime explicitly disables user identity, request/response bodies, GraphQL and AI payloads, database query data, and queue payloads; it retains denylist scrubbing for stack-frame variables, headers, cookies, and URL query parameters. Keep the `data_collection` settings in `mc_runtime.sentry` aligned with the reviewed PII policy.
-- API deployment workflow. Waiting on the API host decision (Koyeb or Cloud Run).
+- API deployment is separate from the scheduled research build and remains undecided.
 - Authentication. The API is unauthenticated until Phase 6 and serves public series only.
