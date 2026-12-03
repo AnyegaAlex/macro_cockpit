@@ -1,17 +1,18 @@
 """FRED / ALFRED adapter.
 
-Fetch the series' actual vintage dates first, then request observations in
-bounded batches using FRED's vintage_dates parameter. This keeps each
-request below FRED's vintage-date limit without narrowing real-time
-windows (which can clip realtime_start and create false vintage dates).
+Fetch actual series vintage dates first, then request new/revised observations
+in bounded batches using FRED's vintage_dates parameter and output_type=3.
+FRED returns a wide matrix with one dynamically named column per vintage.
+Those column names carry the exact vintage date and are normalized to the
+worker's tall observation format before parsing.
 
-The API's output_type=1 response is deliberately retained: it is the tall
-observation shape with the original realtime_start/realtime_end fields.
+Do not split requests into realtime_start/realtime_end windows: FRED can clip
+realtime_start to the requested window and create false vintage dates.
 """
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -117,7 +118,7 @@ class FredSource(Source):
     async def _fetch_observation_batch(
         self, source_code: str, vintage_dates: list[str]
     ) -> list[dict[str, Any]]:
-        """Fetch all observation pages for one bounded vintage-date batch."""
+        """Fetch and normalize all pages for one bounded vintage-date batch."""
         pages: list[dict[str, Any]] = []
         expected: int | None = None
         offset = 0
@@ -126,7 +127,7 @@ class FredSource(Source):
                 "series_id": source_code,
                 "api_key": self._api_key,
                 "file_type": "json",
-                "output_type": "1",
+                "output_type": "3",
                 "vintage_dates": ",".join(vintage_dates),
                 "sort_order": "asc",
                 "limit": str(self._page_limit),
@@ -143,7 +144,9 @@ class FredSource(Source):
                 expected = count
             elif count != expected:
                 raise SourceError(f"FRED count for {source_code} changed while paging")
-            pages.append(page)
+            pages.append(
+                {"observations": self._normalize_vintage_matrix(source_code, observations)}
+            )
             offset += len(observations)
             if offset >= expected:
                 return pages
@@ -151,6 +154,43 @@ class FredSource(Source):
                 raise SourceError(
                     f"FRED returned an empty page for {source_code} before count"
                 )
+
+    @staticmethod
+    def _normalize_vintage_matrix(
+        source_code: str, observations: list[Any]
+    ) -> list[dict[str, Any]]:
+        """Convert FRED output_type=3 wide rows to exact-date tall observations."""
+        prefix = f"_{source_code}_" if source_code[:1].isdigit() else f"{source_code}_"
+        normalized: list[dict[str, Any]] = []
+        for row in observations:
+            if not isinstance(row, dict) or not isinstance(row.get("date"), str):
+                raise SourceError(
+                    f"FRED returned a malformed vintage matrix row for {source_code}"
+                )
+            observation_date = row["date"]
+            for key, value in row.items():
+                if not key.startswith(prefix):
+                    continue
+                vintage_token = key[len(prefix) :]
+                if len(vintage_token) != 8 or not vintage_token.isdigit():
+                    raise SourceError(
+                        f"FRED returned an invalid vintage column for {source_code}"
+                    )
+                try:
+                    vintage_date = datetime.strptime(vintage_token, "%Y%m%d").date()
+                    date.fromisoformat(observation_date)
+                except ValueError:
+                    raise SourceError(
+                        f"FRED returned an invalid observation or vintage date for {source_code}"
+                    ) from None
+                normalized.append(
+                    {
+                        "date": observation_date,
+                        "realtime_start": vintage_date.isoformat(),
+                        "value": value,
+                    }
+                )
+        return normalized
 
     async def _get_json(
         self, endpoint: str, params: dict[str, str], source_code: str
@@ -194,7 +234,7 @@ class FredSource(Source):
         return body
 
     def parse(self, source_code: str, payload: list[dict[str, Any]]) -> ParsedSeries:
-        """Convert FRED pages to typed rows. A value of '.' means missing and is skipped."""
+        """Convert normalized FRED rows to typed values; skip missing values."""
         rows: list[ParsedRow] = []
         fetched = 0
         skipped = 0
