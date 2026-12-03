@@ -1,12 +1,12 @@
 """FRED / ALFRED adapter.
 
-Requests the full real-time range (1776-07-04 to 9999-12-31) so that every
-observation comes back once per distinct value with the date that value first
-became known (realtime_start). realtime_start is stored as vintage_date.
+Fetch the series' actual vintage dates first, then request observations in
+bounded batches using FRED's vintage_dates parameter. This keeps each
+request below FRED's 2,000-vintage JSON limit without narrowing real-time
+windows (which can clip realtime_start and create false vintage dates).
 
-Do not use a narrower realtime_start for incremental fetches. FRED clips
-realtime_start to the requested window, which would store a fake vintage date
-for values that were already known earlier. See docs/sources/fred.md.
+The API's output_type=1 response is deliberately retained: it is the tall
+observation shape with the original realtime_start/realtime_end fields.
 """
 
 from __future__ import annotations
@@ -23,13 +23,13 @@ from app.quality.validators import validate_rows
 from app.sources.base import Observation, ParsedRow, ParsedSeries, Source
 
 DEFAULT_BASE_URL = "https://api.stlouisfed.org/fred"
-REALTIME_START = "1776-07-04"
-REALTIME_END = "9999-12-31"
 MAX_PAGE_LIMIT = 100_000
+VINTAGE_DATES_PAGE_LIMIT = 10_000
+MAX_VINTAGE_DATES_PER_REQUEST = 2_000
 
 
 class FredSource(Source):
-    """Reads observations with vintages from the FRED API."""
+    """Reads FRED observations with their original ALFRED vintage dates."""
 
     source_id = "fred"
 
@@ -55,12 +55,83 @@ class FredSource(Source):
         self._retry_wait_seconds = retry_wait_seconds
 
     async def fetch(self, source_code: str) -> list[dict[str, Any]]:
-        """Fetch all pages of observations for one series code."""
+        """Fetch every vintage in bounded batches, preserving original dates."""
+        vintage_dates = await self._fetch_vintage_dates(source_code)
+        if not vintage_dates:
+            raise SourceError(f"FRED returned no vintage dates for {source_code}")
+
+        pages: list[dict[str, Any]] = []
+        for start in range(0, len(vintage_dates), MAX_VINTAGE_DATES_PER_REQUEST):
+            batch = vintage_dates[start : start + MAX_VINTAGE_DATES_PER_REQUEST]
+            pages.extend(await self._fetch_observation_batch(source_code, batch))
+        return pages
+
+    async def _fetch_vintage_dates(self, source_code: str) -> list[str]:
+        """Read and validate the complete ordered vintage-date list."""
+        vintage_dates: list[str] = []
+        expected: int | None = None
+        offset = 0
+        while True:
+            params = {
+                "series_id": source_code,
+                "api_key": self._api_key,
+                "file_type": "json",
+                "sort_order": "asc",
+                "limit": str(VINTAGE_DATES_PAGE_LIMIT),
+                "offset": str(offset),
+            }
+            page = await self._get_json("series/vintagedates", params, source_code)
+            values = page.get("vintage_dates")
+            count = page.get("count")
+            if not isinstance(values, list) or not isinstance(count, int):
+                raise SourceError(
+                    f"FRED vintage-date response for {source_code} is missing vintage_dates or count"
+                )
+            if expected is None:
+                expected = count
+            elif count != expected:
+                raise SourceError(
+                    f"FRED vintage-date count for {source_code} changed while paging"
+                )
+            for value in values:
+                if not isinstance(value, str):
+                    raise SourceError(
+                        f"FRED returned an invalid vintage date for {source_code}"
+                    )
+                try:
+                    date.fromisoformat(value)
+                except ValueError:
+                    raise SourceError(
+                        f"FRED returned an invalid vintage date for {source_code}"
+                    ) from None
+                vintage_dates.append(value)
+            offset += len(values)
+            if offset >= expected:
+                return vintage_dates
+            if not values:
+                raise SourceError(
+                    f"FRED returned an empty vintage-date page for {source_code} before count"
+                )
+
+    async def _fetch_observation_batch(
+        self, source_code: str, vintage_dates: list[str]
+    ) -> list[dict[str, Any]]:
+        """Fetch all observation pages for one <=2,000-date vintage batch."""
         pages: list[dict[str, Any]] = []
         expected: int | None = None
         offset = 0
         while True:
-            page = await self._get_page(source_code, offset)
+            params = {
+                "series_id": source_code,
+                "api_key": self._api_key,
+                "file_type": "json",
+                "output_type": "1",
+                "vintage_dates": ",".join(vintage_dates),
+                "sort_order": "asc",
+                "limit": str(self._page_limit),
+                "offset": str(offset),
+            }
+            page = await self._get_json("series/observations", params, source_code)
             observations = page.get("observations")
             count = page.get("count")
             if not isinstance(observations, list) or not isinstance(count, int):
@@ -76,9 +147,13 @@ class FredSource(Source):
             if offset >= expected:
                 return pages
             if not observations:
-                raise SourceError(f"FRED returned an empty page for {source_code} before count")
+                raise SourceError(
+                    f"FRED returned an empty page for {source_code} before count"
+                )
 
-    async def _get_page(self, source_code: str, offset: int) -> dict[str, Any]:
+    async def _get_json(
+        self, endpoint: str, params: dict[str, str], source_code: str
+    ) -> dict[str, Any]:
         retrying = AsyncRetrying(
             stop=stop_after_attempt(self._max_attempts),
             wait=wait_exponential(multiplier=self._retry_wait_seconds, max=30),
@@ -87,23 +162,15 @@ class FredSource(Source):
         )
         async for attempt in retrying:
             with attempt:
-                return await self._request_page(source_code, offset)
+                return await self._request_json(endpoint, params, source_code)
         raise SourceError("unreachable")  # pragma: no cover
 
-    async def _request_page(self, source_code: str, offset: int) -> dict[str, Any]:
-        params = {
-            "series_id": source_code,
-            "api_key": self._api_key,
-            "file_type": "json",
-            "realtime_start": REALTIME_START,
-            "realtime_end": REALTIME_END,
-            "sort_order": "asc",
-            "limit": str(self._page_limit),
-            "offset": str(offset),
-        }
+    async def _request_json(
+        self, endpoint: str, params: dict[str, str], source_code: str
+    ) -> dict[str, Any]:
         try:
             response = await self._client.get(
-                f"{self._base_url}/series/observations", params=params
+                f"{self._base_url}/{endpoint}", params=params
             )
         except httpx.TransportError as exc:
             # The exception text can contain the request URL, which includes the API key.
@@ -126,7 +193,7 @@ class FredSource(Source):
         return body
 
     def parse(self, source_code: str, payload: list[dict[str, Any]]) -> ParsedSeries:
-        """Convert FRED pages to typed rows. A value of "." means missing and is skipped."""
+        """Convert FRED pages to typed rows. A value of '.' means missing and is skipped."""
         rows: list[ParsedRow] = []
         fetched = 0
         skipped = 0
@@ -166,7 +233,7 @@ class FredSource(Source):
         validate_rows(source_code, parsed.rows, today=today)
 
     def to_observations(self, series_id: str, parsed: ParsedSeries) -> list[Observation]:
-        """Attach the internal series id and drop exact duplicate rows."""
+        """Attach the internal series id and drop exact duplicates across batches."""
         unique = dict.fromkeys(parsed.rows)
         return [
             Observation(
