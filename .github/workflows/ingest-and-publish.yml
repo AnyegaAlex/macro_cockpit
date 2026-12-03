@@ -49,7 +49,7 @@ jobs:
       IMF_SDMX_SUBSCRIPTION_KEY: ${{ secrets.IMF_SDMX_SUBSCRIPTION_KEY }}
       MACRO_CACHE_DIR: ${{ github.workspace }}/.macro_cache
       SITE_OUTPUT_DIR: ${{ github.workspace }}/site
-      PUBLISH_RAW_SERIES: ${{ vars.PUBLISH_RAW_SERIES || 'false' }}
+      PUBLISH_RAW_SERIES: ${{ vars.PUBLISH_RAW_SERIES == 'true' && vars.RAW_SERIES_PUBLICATION_APPROVED == 'true' }}
       RESEARCH_ARCHIVE_LIMIT_BYTES: ${{ vars.RESEARCH_ARCHIVE_LIMIT_BYTES || '134217728' }}
       ENABLE_YAHOO: "true"
       ENABLE_BIS: "true"

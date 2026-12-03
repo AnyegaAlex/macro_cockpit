@@ -78,11 +78,13 @@ when `ENABLE_SCHEDULED_RESEARCH_RUNS=true` in the `research` environment.
 Provider ingestion is a separate opt-in. Set `ENABLE_SCHEDULED_INGESTION=true` only when scheduled
 provider fetching is approved. It defaults to disabled, so the daily build reads the existing
 research database without automatically contacting providers. Manual workflow dispatch retains the
-`run_ingestion` and `ingestion_source` inputs. Scheduled Pages publication has an additional
+`run_ingestion` and `ingestion_source` inputs. Raw-series export requires both
+`PUBLISH_RAW_SERIES=true` and `RAW_SERIES_PUBLICATION_APPROVED=true`; leave the approval gate unset
+until redistribution rights have been reviewed. Scheduled Pages publication has an additional
 opt-in gate, `ENABLE_SCHEDULED_PAGES_PUBLICATION=true`, and also requires the non-commercial
-showcase and Pages approval variables. Leave the scheduled publication gate unset until public
-output, data licensing, and publication approvals have been reviewed. Manual publication still
-requires an explicit `publish=true` dispatch input and the existing approval variables.
+showcase and Pages approval variables. Leave that gate unset until public output and publication
+approvals have been reviewed. Manual publication still requires an explicit `publish=true` dispatch
+input and the existing approval variables.
 
 Check the last runs:
 
