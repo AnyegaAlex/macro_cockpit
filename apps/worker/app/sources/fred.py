@@ -27,7 +27,7 @@ DEFAULT_BASE_URL = "https://api.stlouisfed.org/fred"
 MAX_PAGE_LIMIT = 100_000
 VINTAGE_DATES_PAGE_LIMIT = 10_000
 # Stay well below FRED's 2,000-date JSON ceiling and avoid oversized GET URLs.
-MAX_VINTAGE_DATES_PER_REQUEST = 500
+MAX_VINTAGE_DATES_PER_REQUEST = 100
 
 
 class FredSource(Source):
