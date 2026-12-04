@@ -199,8 +199,19 @@ class FredSource(Source):
                 expected = count
             elif count != expected:
                 raise SourceError(f"FRED count for {source_code} changed while paging")
+            if count == 0 and observations:
+                raise SourceError(
+                    f"FRED returned observations with count zero for {source_code}"
+                )
+            normalized = self._normalize_vintage_matrix(
+                source_code, observations, vintage_dates=vintage_dates
+            )
             pages.append(
-                {"observations": self._normalize_vintage_matrix(source_code, observations)}
+                {
+                    "observations": normalized,
+                    "_fred_count": count,
+                    "_fred_empty_response": count == 0 and not observations,
+                }
             )
             offset += len(observations)
             if offset >= expected:
@@ -210,17 +221,32 @@ class FredSource(Source):
 
     @staticmethod
     def _normalize_vintage_matrix(
-        source_code: str, observations: list[Any]
+        source_code: str,
+        observations: list[Any],
+        *,
+        vintage_dates: list[str],
     ) -> list[dict[str, Any]]:
         """Convert FRED output_type=3 wide rows to exact-date tall observations."""
         prefix = f"_{source_code}_" if source_code[:1].isdigit() else f"{source_code}_"
+        requested_columns = {
+            f"{prefix}{value.replace('-', '')}" for value in vintage_dates
+        }
         normalized: list[dict[str, Any]] = []
         for row in observations:
             if not isinstance(row, dict) or not isinstance(row.get("date"), str):
                 raise SourceError(f"FRED returned a malformed vintage matrix row for {source_code}")
             observation_date = row["date"]
+            matching_columns = [key for key in row if key in requested_columns]
+            unexpected_columns = [
+                key for key in row if key.startswith(prefix) and key not in requested_columns
+            ]
+            if unexpected_columns or not matching_columns:
+                raise SourceError(
+                    f"FRED vintage matrix row for {source_code} is missing the requested "
+                    "vintage column or contains an unexpected vintage column"
+                )
             for key, value in row.items():
-                if not key.startswith(prefix):
+                if key not in requested_columns:
                     continue
                 vintage_token = key[len(prefix) :]
                 if len(vintage_token) != 8 or not vintage_token.isdigit():
@@ -349,11 +375,31 @@ class FredSource(Source):
                         f"{source_code}: non-finite value {raw_value!r} at position {fetched}"
                     )
                 rows.append(ParsedRow(obs_date=obs_date, vintage_date=vintage_date, value=value))
-        return ParsedSeries(rows=tuple(rows), rows_fetched=fetched, rows_skipped_missing=skipped)
+        valid_empty_response = bool(payload) and all(
+            page.get("_fred_empty_response") is True
+            and page.get("_fred_count") == 0
+            and not page.get("observations")
+            for page in payload
+        )
+        return ParsedSeries(
+            rows=tuple(rows),
+            rows_fetched=fetched,
+            rows_skipped_missing=skipped,
+            valid_empty_response=valid_empty_response,
+        )
 
     def validate(self, source_code: str, parsed: ParsedSeries, today: date) -> None:
-        """Apply the shared structural rules."""
-        validate_rows(source_code, parsed.rows, today=today)
+        """Apply shared rules, allowing only explicitly validated empty FRED responses."""
+        validate_rows(
+            source_code,
+            parsed.rows,
+            today=today,
+            allow_empty=(
+                parsed.valid_empty_response
+                and parsed.rows_fetched == 0
+                and parsed.rows_skipped_missing == 0
+            ),
+        )
 
     def to_observations(self, series_id: str, parsed: ParsedSeries) -> list[Observation]:
         """Attach the internal series id and drop exact duplicates across batches."""
