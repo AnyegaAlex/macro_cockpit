@@ -94,6 +94,33 @@ async def test_fetch_requests_actual_vintages_and_output_type_three(
     ]
 
 
+@pytest.mark.parametrize("series_code", ["DFF", "DGS5", "DGS10"])
+async def test_problem_daily_series_use_single_vintage_and_small_pages(
+    make_client: Factory, series_code: str
+) -> None:
+    requested: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/vintagedates"):
+            return httpx.Response(200, json=_vintages_response())
+        requested.append(request)
+        vintage = request.url.params["vintage_dates"]
+        return httpx.Response(
+            200,
+            json=_matrix_response(
+                [{"date": "2024-01-01", f"{series_code}_{vintage.replace('-', '')}": "1.25"}]
+            ),
+        )
+
+    source = _source(make_client(handler))
+    pages = await source.fetch(series_code)
+
+    assert len(pages) == len(VINTAGES)
+    assert [request.url.params["vintage_dates"] for request in requested] == VINTAGES
+    assert all(request.url.params["limit"] == "1000" for request in requested)
+    assert all(request.url.params["offset"] == "0" for request in requested)
+
+
 async def test_fetch_splits_large_vintage_lists_into_bounded_batches(
     make_client: Factory,
 ) -> None:
@@ -109,7 +136,7 @@ async def test_fetch_splits_large_vintage_lists_into_bounded_batches(
         return httpx.Response(200, json=_matrix_response([]))
 
     source = _source(make_client(handler))
-    pages = await source.fetch("DGS10")
+    pages = await source.fetch("PAYEMS")
 
     assert len(pages) == 101
     assert len(observation_batches) == 101
@@ -156,22 +183,22 @@ async def test_fetch_follows_observation_pagination(make_client: Factory) -> Non
         offset = int(request.url.params["offset"])
         if offset == 0:
             rows = [
-                {"date": "2024-01-01", "DGS10_20240202": "3.95"},
-                {"date": "2024-01-02", "DGS10_20240202": "3.91"},
+                {"date": "2024-01-01", "PAYEMS_20240202": "157000"},
+                {"date": "2024-01-02", "PAYEMS_20240202": "157100"},
             ]
         else:
-            rows = [{"date": "2024-01-03", "DGS10_20240308": "3.99"}]
+            rows = [{"date": "2024-01-03", "PAYEMS_20240308": "157050"}]
         return httpx.Response(200, json=_matrix_response(rows, count=3, offset=offset))
 
     source = _source(make_client(handler), page_limit=2)
-    pages = await source.fetch("DGS10")
-    parsed = source.parse("DGS10", pages)
+    pages = await source.fetch("PAYEMS")
+    parsed = source.parse("PAYEMS", pages)
 
     assert len(pages) == 2
     assert [r.value for r in parsed.rows] == [
-        Decimal("3.95"),
-        Decimal("3.91"),
-        Decimal("3.99"),
+        Decimal("157000"),
+        Decimal("157100"),
+        Decimal("157050"),
     ]
 
 
