@@ -320,9 +320,7 @@ async def _sync_one(
         rows_inserted,
         rows_skipped_missing,
         rows_skipped_future,
-    ) = await _completed_series_batch_metrics(
-        engine, run_id=run_id, series_id=series.series_id
-    )
+    ) = await _completed_series_batch_metrics(engine, run_id=run_id, series_id=series.series_id)
 
     async for batch in source.iter_batches(series.source_code, cursor):
         should_fetch = await _start_batch(
