@@ -319,10 +319,11 @@ async def test_changed_value_under_an_existing_vintage_fails_loudly(
     assert stored == Decimal("157000")
 
 
-async def test_valid_empty_vintage_commits_and_advances_cursor(
+async def test_valid_empty_vintage_commits_and_advances_cursor_on_resume(
     engine: AsyncEngine, make_client: Factory
 ) -> None:
     observation_vintages: list[str] = []
+    fail_second_vintage = {"enabled": True}
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/series/vintagedates"):
@@ -353,6 +354,8 @@ async def test_valid_empty_vintage_commits_and_advances_cursor(
                     "observations": [],
                 },
             )
+        if fail_second_vintage["enabled"]:
+            return httpx.Response(503)
         return httpx.Response(
             200,
             json={
@@ -370,13 +373,13 @@ async def test_valid_empty_vintage_commits_and_advances_cursor(
         engine, source, REGISTRY, requested=["PAYEMS"], today=TODAY
     )
 
-    assert first.status == "succeeded"
-    assert first.results[0].rows_fetched == 1
-    assert first.results[0].rows_inserted == 1
-    assert observation_vintages == VINTAGE_DATES[:2]
+    assert first.status == "failed"
+    assert first.results[0].status == "failed"
+    assert observation_vintages.count(VINTAGE_DATES[0]) == 1
+    assert observation_vintages.count(VINTAGE_DATES[1]) == 4
 
     async with engine.connect() as conn:
-        batches = (
+        first_batches = (
             await conn.execute(
                 text(
                     "SELECT batch_key, status, rows_fetched, rows_inserted "
@@ -386,7 +389,7 @@ async def test_valid_empty_vintage_commits_and_advances_cursor(
                 {"run_id": first.run_id},
             )
         ).all()
-        state = (
+        first_state = (
             await conn.execute(
                 text(
                     "SELECT last_vintage_date, provider_cursor FROM series_sync_state "
@@ -396,19 +399,44 @@ async def test_valid_empty_vintage_commits_and_advances_cursor(
         ).one()
 
     assert [
-        (row.batch_key, row.status, row.rows_fetched, row.rows_inserted) for row in batches
+        (row.batch_key, row.status, row.rows_fetched, row.rows_inserted)
+        for row in first_batches
     ] == [
         (f"fred-vintages:{VINTAGE_DATES[0]}:{VINTAGE_DATES[0]}", "succeeded", 0, 0),
-        (f"fred-vintages:{VINTAGE_DATES[1]}:{VINTAGE_DATES[1]}", "succeeded", 1, 1),
+        (f"fred-vintages:{VINTAGE_DATES[1]}:{VINTAGE_DATES[1]}", "failed", 0, 0),
     ]
+    assert first_state.last_vintage_date == date.fromisoformat(VINTAGE_DATES[0])
+    assert first_state.provider_cursor == {"last_vintage_date": VINTAGE_DATES[0]}
+
+    fail_second_vintage["enabled"] = False
+    resumed = await run_source_sync(
+        engine, source, REGISTRY, requested=["PAYEMS"], today=TODAY
+    )
+    assert resumed.run_id == first.run_id
+    assert resumed.status == "succeeded"
+    assert resumed.results[0].rows_fetched == 1
+    assert resumed.results[0].rows_inserted == 1
+    assert observation_vintages.count(VINTAGE_DATES[0]) == 1
+    assert observation_vintages.count(VINTAGE_DATES[1]) == 5
+
+    async with engine.connect() as conn:
+        state = (
+            await conn.execute(
+                text(
+                    "SELECT last_vintage_date, provider_cursor FROM series_sync_state "
+                    "WHERE series_id = 'fred.PAYEMS'"
+                )
+            )
+        ).one()
     assert state.last_vintage_date == date.fromisoformat(VINTAGE_DATES[1])
     assert state.provider_cursor == {"last_vintage_date": VINTAGE_DATES[1]}
 
-    second = await run_source_sync(
+    second_run = await run_source_sync(
         engine, source, REGISTRY, requested=["PAYEMS"], today=TODAY
     )
-    assert second.status == "succeeded"
-    assert observation_vintages == VINTAGE_DATES[:2]
+    assert second_run.status == "succeeded"
+    assert observation_vintages.count(VINTAGE_DATES[0]) == 1
+    assert observation_vintages.count(VINTAGE_DATES[1]) == 5
 
 
 async def test_new_revision_is_added_as_a_new_vintage(
