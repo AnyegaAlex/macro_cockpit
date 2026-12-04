@@ -63,7 +63,7 @@ def select_series(
 
 
 def _restore_results(detail: object) -> dict[str, SeriesResult]:
-    """Restore durable per-series progress from an unfinished run."""
+    """Restore durable per-series progress from an unfinished or failed run."""
     if not isinstance(detail, dict):
         return {}
     entries = detail.get("series")
@@ -84,7 +84,7 @@ def _restore_results(detail: object) -> dict[str, SeriesResult]:
 async def _open_or_resume_run(
     engine: AsyncEngine, source_id: str, series_requested: int
 ) -> tuple[int, dict[str, SeriesResult]]:
-    """Resume the latest interrupted run for this provider, otherwise create a run."""
+    """Resume the latest interrupted or partially failed provider run, otherwise create one."""
     async with engine.begin() as conn:
         existing = (
             await conn.execute(
@@ -92,7 +92,7 @@ async def _open_or_resume_run(
                     """
                     SELECT run_id, detail
                     FROM ingestion_run
-                    WHERE source_id = :source_id AND status = 'running'
+                    WHERE source_id = :source_id AND status IN ('running', 'failed')
                     ORDER BY started_at DESC
                     LIMIT 1
                     """
