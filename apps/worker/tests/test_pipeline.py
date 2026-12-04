@@ -430,6 +430,148 @@ async def test_valid_empty_vintage_commits_and_advances_cursor_on_resume(
     assert observation_vintages.count(VINTAGE_DATES[1]) == 5
 
 
+
+@pytest.mark.parametrize("series_code", ["DGS5", "DGS10"])
+async def test_production_placeholder_empty_batch_checkpoints_and_resumes(
+    engine: AsyncEngine, make_client: Factory, series_code: str
+) -> None:
+    """A real FRED placeholder response is committed once, then resume starts after it."""
+    registry = Registry.model_validate(
+        {
+            **REGISTRY.model_dump(mode="json"),
+            "series": [_series(series_code, "percent", "D")],
+        }
+    )
+    vintage_dates = ["2006-02-03", "2006-02-06"]
+    requested: list[str] = []
+    fail_second = {"enabled": True}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/vintagedates"):
+            realtime_start = request.url.params.get("realtime_start")
+            dates = [
+                value for value in vintage_dates
+                if realtime_start is None or value >= realtime_start
+            ]
+            offset = int(request.url.params.get("offset", "0"))
+            return httpx.Response(
+                200,
+                json={
+                    "count": len(dates),
+                    "offset": offset,
+                    "limit": 10_000,
+                    "vintage_dates": dates[offset:],
+                },
+            )
+
+        vintage = request.url.params["vintage_dates"]
+        requested.append(vintage)
+        if vintage == vintage_dates[0]:
+            return httpx.Response(
+                200,
+                json={
+                    "count": 1,
+                    "offset": 0,
+                    "limit": 1000,
+                    "observations": [
+                        {"date": "1982-12-31", f"{series_code}_20060203": "."}
+                    ],
+                },
+            )
+        if fail_second["enabled"]:
+            return httpx.Response(503)
+        return httpx.Response(
+            200,
+            json={
+                "count": 1,
+                "offset": 0,
+                "limit": 1000,
+                "observations": [
+                    {"date": "2024-01-01", f"{series_code}_20060206": "4.5"}
+                ],
+            },
+        )
+
+    source = _source(make_client, handler, vintage_batch_size=1)
+    first = await run_source_sync(
+        engine, source, registry, requested=[series_code], today=TODAY
+    )
+
+    assert first.status == "failed"
+    assert first.results[0].status == "failed"
+    assert requested.count(vintage_dates[0]) == 1
+    assert requested.count(vintage_dates[1]) == 4
+
+    async with engine.connect() as conn:
+        batches = (
+            await conn.execute(
+                text(
+                    "SELECT batch_key, status, rows_fetched, rows_inserted "
+                    "FROM ingestion_batch WHERE run_id = :run_id "
+                    "AND series_id = :series_id ORDER BY batch_id"
+                ),
+                {"run_id": first.run_id, "series_id": f"fred.{series_code}"},
+            )
+        ).all()
+        state = (
+            await conn.execute(
+                text(
+                    "SELECT last_vintage_date, provider_cursor FROM series_sync_state "
+                    "WHERE series_id = :series_id"
+                ),
+                {"series_id": f"fred.{series_code}"},
+            )
+        ).one()
+
+    assert [
+        (row.batch_key, row.status, row.rows_fetched, row.rows_inserted) for row in batches
+    ] == [
+        (f"fred-vintages:{vintage_dates[0]}:{vintage_dates[0]}", "succeeded", 0, 0),
+        (f"fred-vintages:{vintage_dates[1]}:{vintage_dates[1]}", "failed", 0, 0),
+    ]
+    assert state.last_vintage_date == date.fromisoformat(vintage_dates[0])
+    assert state.provider_cursor == {"last_vintage_date": vintage_dates[0]}
+    assert await _scalar(
+        engine,
+        f"SELECT count(*) FROM observation WHERE series_id = 'fred.{series_code}'",
+    ) == 0
+
+    fail_second["enabled"] = False
+    resumed = await run_source_sync(
+        engine, source, registry, requested=[series_code], today=TODAY
+    )
+
+    assert resumed.run_id == first.run_id
+    assert resumed.status == "succeeded"
+    assert requested.count(vintage_dates[0]) == 1
+    assert requested.count(vintage_dates[1]) == 5
+    assert resumed.results[0].rows_inserted == 1
+
+    async with engine.connect() as conn:
+        final_state = (
+            await conn.execute(
+                text(
+                    "SELECT last_vintage_date, provider_cursor FROM series_sync_state "
+                    "WHERE series_id = :series_id"
+                ),
+                {"series_id": f"fred.{series_code}"},
+            )
+        ).one()
+    assert final_state.last_vintage_date == date.fromisoformat(vintage_dates[1])
+    assert final_state.provider_cursor == {"last_vintage_date": vintage_dates[1]}
+    assert await _scalar(
+        engine,
+        f"SELECT count(*) FROM observation WHERE series_id = 'fred.{series_code}'",
+    ) == 1
+
+    subsequent = await run_source_sync(
+        engine, source, registry, requested=[series_code], today=TODAY
+    )
+    assert subsequent.status == "succeeded"
+    assert requested.count(vintage_dates[0]) == 1
+    assert requested.count(vintage_dates[1]) == 5
+
+
 async def test_new_revision_is_added_as_a_new_vintage(
     engine: AsyncEngine, make_client: Factory
 ) -> None:
