@@ -201,33 +201,28 @@ async def _start_batch(
         return result.scalar_one_or_none() is not None
 
 
-async def _completed_batch_metrics(
-    engine: AsyncEngine, *, run_id: int, series_id: str, batch_key: str
+async def _completed_series_batch_metrics(
+    engine: AsyncEngine, *, run_id: int, series_id: str
 ) -> tuple[int, int, int, int]:
-    """Return persisted counters for a batch skipped during recovery."""
+    """Return all previously committed batch counters for a resumed series."""
     async with engine.connect() as conn:
         row = (
             await conn.execute(
                 text(
                     """
-                    SELECT rows_fetched, rows_inserted,
-                           rows_skipped_missing, rows_skipped_future
+                    SELECT COALESCE(SUM(rows_fetched), 0),
+                           COALESCE(SUM(rows_inserted), 0),
+                           COALESCE(SUM(rows_skipped_missing), 0),
+                           COALESCE(SUM(rows_skipped_future), 0)
                     FROM ingestion_batch
                     WHERE run_id = :run_id
                       AND series_id = :series_id
-                      AND batch_key = :batch_key
                       AND status = 'succeeded'
                     """
                 ),
-                {
-                    "run_id": run_id,
-                    "series_id": series_id,
-                    "batch_key": batch_key,
-                },
+                {"run_id": run_id, "series_id": series_id},
             )
-        ).one_or_none()
-    if row is None:
-        raise RuntimeError(f"Completed ingestion batch disappeared: {series_id}/{batch_key}")
+        ).one()
     return int(row[0]), int(row[1]), int(row[2]), int(row[3])
 
 
@@ -320,10 +315,14 @@ async def _sync_one(
         if source.supports_incremental_sync
         else None
     )
-    rows_fetched = 0
-    rows_skipped_missing = 0
-    rows_skipped_future = 0
-    rows_inserted = 0
+    (
+        rows_fetched,
+        rows_inserted,
+        rows_skipped_missing,
+        rows_skipped_future,
+    ) = await _completed_series_batch_metrics(
+        engine, run_id=run_id, series_id=series.series_id
+    )
 
     async for batch in source.iter_batches(series.source_code, cursor):
         should_fetch = await _start_batch(
@@ -334,16 +333,6 @@ async def _sync_one(
             cursor_after=batch.cursor_after,
         )
         if not should_fetch:
-            batch_metrics = await _completed_batch_metrics(
-                engine,
-                run_id=run_id,
-                series_id=series.series_id,
-                batch_key=batch.batch_key,
-            )
-            rows_fetched += batch_metrics[0]
-            rows_inserted += batch_metrics[1]
-            rows_skipped_missing += batch_metrics[2]
-            rows_skipped_future += batch_metrics[3]
             logger.info(
                 "ingestion batch already completed; skipping",
                 extra={
