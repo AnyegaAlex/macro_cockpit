@@ -1,4 +1,4 @@
-"""fetch -> parse -> validate -> insert, with durable per-series progress."""
+"""fetch -> parse -> validate -> insert, with durable series and batch progress."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import logging
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 
 import sentry_sdk
 from sqlalchemy import text
@@ -116,6 +116,141 @@ async def _open_or_resume_run(
         return int(result.scalar_one()), {}
 
 
+async def _load_provider_cursor(engine: AsyncEngine, series_id: str) -> dict[str, Any]:
+    """Load an incremental cursor, seeding it from already stored FRED vintages when absent."""
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                """
+                INSERT INTO series_sync_state (
+                    series_id, source_id, provider_cursor, last_vintage_date
+                )
+                SELECT
+                    s.series_id,
+                    s.source_id,
+                    CASE
+                        WHEN max(o.vintage_date) IS NULL THEN '{}'::jsonb
+                        ELSE jsonb_build_object(
+                            'last_vintage_date', max(o.vintage_date)::text
+                        )
+                    END,
+                    max(o.vintage_date)
+                FROM series s
+                LEFT JOIN observation o ON o.series_id = s.series_id
+                WHERE s.series_id = :series_id
+                GROUP BY s.series_id, s.source_id
+                ON CONFLICT (series_id) DO NOTHING
+                """
+            ),
+            {"series_id": series_id},
+        )
+        value = (
+            await conn.execute(
+                text("SELECT provider_cursor FROM series_sync_state WHERE series_id = :series_id"),
+                {"series_id": series_id},
+            )
+        ).scalar_one()
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        decoded = json.loads(value)
+        return decoded if isinstance(decoded, dict) else {}
+    return {}
+
+
+async def _start_batch(
+    engine: AsyncEngine,
+    *,
+    run_id: int,
+    series_id: str,
+    batch_key: str,
+    cursor_after: dict[str, Any],
+) -> bool:
+    """Create or retry a batch record. A previously committed batch is never reopened."""
+    async with engine.begin() as conn:
+        result = await conn.execute(
+            text(
+                """
+                INSERT INTO ingestion_batch (
+                    run_id, series_id, batch_key, cursor_after, status
+                )
+                VALUES (
+                    :run_id, :series_id, :batch_key,
+                    CAST(:cursor_after AS jsonb), 'running'
+                )
+                ON CONFLICT (run_id, series_id, batch_key) DO UPDATE
+                SET status = 'running',
+                    cursor_after = EXCLUDED.cursor_after,
+                    attempt_count = ingestion_batch.attempt_count + 1,
+                    rows_fetched = 0,
+                    rows_inserted = 0,
+                    error = NULL,
+                    started_at = now(),
+                    finished_at = NULL
+                WHERE ingestion_batch.status <> 'succeeded'
+                RETURNING batch_id
+                """
+            ),
+            {
+                "run_id": run_id,
+                "series_id": series_id,
+                "batch_key": batch_key,
+                "cursor_after": json.dumps(cursor_after),
+            },
+        )
+        return result.scalar_one_or_none() is not None
+
+
+async def _completed_series_batch_metrics(
+    engine: AsyncEngine, *, run_id: int, series_id: str
+) -> tuple[int, int, int, int]:
+    """Return all previously committed batch counters for a resumed series."""
+    async with engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    """
+                    SELECT COALESCE(SUM(rows_fetched), 0),
+                           COALESCE(SUM(rows_inserted), 0),
+                           COALESCE(SUM(rows_skipped_missing), 0),
+                           COALESCE(SUM(rows_skipped_future), 0)
+                    FROM ingestion_batch
+                    WHERE run_id = :run_id
+                      AND series_id = :series_id
+                      AND status = 'succeeded'
+                    """
+                ),
+                {"run_id": run_id, "series_id": series_id},
+            )
+        ).one()
+    return int(row[0]), int(row[1]), int(row[2]), int(row[3])
+
+
+async def _fail_batch(
+    engine: AsyncEngine, *, run_id: int, series_id: str, batch_key: str, error: str
+) -> None:
+    """Record a failed attempt without overwriting a batch that already committed."""
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                """
+                UPDATE ingestion_batch
+                SET status = 'failed', error = :error, finished_at = now()
+                WHERE run_id = :run_id
+                  AND series_id = :series_id
+                  AND batch_key = :batch_key
+                  AND status <> 'succeeded'
+                """
+            ),
+            {
+                "run_id": run_id,
+                "series_id": series_id,
+                "batch_key": batch_key,
+                "error": error[:_MAX_ERROR_CHARS],
+            },
+        )
+
+
 async def _persist_progress(
     engine: AsyncEngine, run_id: int, results: Sequence[SeriesResult]
 ) -> None:
@@ -174,25 +309,160 @@ async def _sync_one(
             f"{series.series_id}: adapter vintage method {source.vintage_method!r} "
             f"does not match registry method {series.vintage_method!r}"
         )
-    payload = await source.fetch(series.source_code)
-    parsed = source.parse(series.source_code, payload)
-    source.validate(series.source_code, parsed, today)
-    observations = source.to_observations(series.series_id, parsed)
-    async with engine.begin() as conn:
-        inserted = await insert_observations(
-            conn,
-            series_id=series.series_id,
+
+    cursor = (
+        await _load_provider_cursor(engine, series.series_id)
+        if source.supports_incremental_sync
+        else None
+    )
+    (
+        rows_fetched,
+        rows_inserted,
+        rows_skipped_missing,
+        rows_skipped_future,
+    ) = await _completed_series_batch_metrics(engine, run_id=run_id, series_id=series.series_id)
+
+    async for batch in source.iter_batches(series.source_code, cursor):
+        should_fetch = await _start_batch(
+            engine,
             run_id=run_id,
-            rows=observations,
-            suppress_unchanged=series.vintage_method == "first_observed",
+            series_id=series.series_id,
+            batch_key=batch.batch_key,
+            cursor_after=batch.cursor_after,
         )
+        if not should_fetch:
+            logger.info(
+                "ingestion batch already completed; skipping",
+                extra={
+                    "series_id": series.series_id,
+                    "batch_key": batch.batch_key,
+                    "run_id": run_id,
+                },
+            )
+            continue
+
+        try:
+            payload = await batch.fetch()
+            parsed = source.parse(series.source_code, payload)
+            source.validate(series.source_code, parsed, today)
+            observations = source.to_observations(series.series_id, parsed)
+            cursor_date_raw = batch.cursor_after.get("last_vintage_date")
+            cursor_date = (
+                date.fromisoformat(str(cursor_date_raw)) if cursor_date_raw is not None else None
+            )
+
+            # The observation write, completed batch marker, and cursor advance share
+            # one transaction. A crash cannot advance the cursor past uncommitted rows.
+            async with engine.begin() as conn:
+                inserted = await insert_observations(
+                    conn,
+                    series_id=series.series_id,
+                    run_id=run_id,
+                    rows=observations,
+                    suppress_unchanged=series.vintage_method == "first_observed",
+                )
+                await conn.execute(
+                    text(
+                        """
+                        UPDATE ingestion_batch
+                        SET status = 'succeeded',
+                            rows_fetched = :rows_fetched,
+                            rows_inserted = :rows_inserted,
+                            rows_skipped_missing = :rows_skipped_missing,
+                            rows_skipped_future = :rows_skipped_future,
+                            error = NULL,
+                            finished_at = now()
+                        WHERE run_id = :run_id
+                          AND series_id = :series_id
+                          AND batch_key = :batch_key
+                        """
+                    ),
+                    {
+                        "rows_fetched": parsed.rows_fetched,
+                        "rows_inserted": inserted,
+                        "rows_skipped_missing": parsed.rows_skipped_missing,
+                        "rows_skipped_future": parsed.rows_skipped_future,
+                        "run_id": run_id,
+                        "series_id": series.series_id,
+                        "batch_key": batch.batch_key,
+                    },
+                )
+                if source.supports_incremental_sync:
+                    await conn.execute(
+                        text(
+                            """
+                            INSERT INTO series_sync_state (
+                                series_id, source_id, provider_cursor, last_vintage_date
+                            )
+                            VALUES (
+                                :series_id, :source_id,
+                                CAST(:provider_cursor AS jsonb), :last_vintage_date
+                            )
+                            ON CONFLICT (series_id) DO UPDATE
+                            SET provider_cursor = CASE
+                                    WHEN EXCLUDED.last_vintage_date IS NULL
+                                      OR series_sync_state.last_vintage_date IS NULL
+                                      OR EXCLUDED.last_vintage_date
+                                         >= series_sync_state.last_vintage_date
+                                    THEN EXCLUDED.provider_cursor
+                                    ELSE series_sync_state.provider_cursor
+                                END,
+                                last_vintage_date = CASE
+                                    WHEN EXCLUDED.last_vintage_date IS NULL
+                                    THEN series_sync_state.last_vintage_date
+                                    ELSE GREATEST(
+                                        COALESCE(
+                                            series_sync_state.last_vintage_date,
+                                            EXCLUDED.last_vintage_date
+                                        ),
+                                        EXCLUDED.last_vintage_date
+                                    )
+                                END,
+                                updated_at = now()
+                            """
+                        ),
+                        {
+                            "series_id": series.series_id,
+                            "source_id": source.source_id,
+                            "provider_cursor": json.dumps(batch.cursor_after),
+                            "last_vintage_date": cursor_date,
+                        },
+                    )
+        except Exception as exc:
+            await _fail_batch(
+                engine,
+                run_id=run_id,
+                series_id=series.series_id,
+                batch_key=batch.batch_key,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            raise
+
+        rows_fetched += parsed.rows_fetched
+        rows_skipped_missing += parsed.rows_skipped_missing
+        rows_skipped_future += parsed.rows_skipped_future
+        rows_inserted += inserted
+
+    if source.supports_incremental_sync:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    """
+                    UPDATE series_sync_state
+                    SET last_successful_sync_at = now(), updated_at = now()
+                    WHERE series_id = :series_id
+                    """
+                ),
+                {"series_id": series.series_id},
+            )
+
     return SeriesResult(
         series_id=series.series_id,
         status="succeeded",
-        rows_fetched=parsed.rows_fetched,
-        rows_skipped_missing=parsed.rows_skipped_missing,
-        rows_skipped_future=parsed.rows_skipped_future,
-        rows_inserted=inserted,
+        rows_fetched=rows_fetched,
+        rows_skipped_missing=rows_skipped_missing,
+        rows_skipped_future=rows_skipped_future,
+        rows_inserted=rows_inserted,
     )
 
 
@@ -205,10 +475,10 @@ async def run_source_sync(
     today: date,
     max_concurrency: int = 1,
 ) -> RunSummary:
-    """Sync selected series with durable progress and bounded parallel requests.
+    """Sync selected series with durable batch progress and bounded parallel requests.
 
-    Successfully completed series are skipped when resuming an interrupted provider run.
-    Each series is committed independently, so a later cancellation cannot roll back prior work.
+    Successfully completed series are skipped when resuming a provider run. Within
+    an incomplete series, completed batches and provider cursors survive interruption.
     """
     if max_concurrency < 1:
         raise ValueError("max_concurrency must be at least 1")

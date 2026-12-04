@@ -130,6 +130,24 @@ async def test_first_run_inserts_every_vintage(engine: AsyncEngine, make_client:
     assert by_id["fred.DGS10"].rows_inserted == 2
     assert by_id["fred.DGS10"].rows_skipped_missing == 1
     assert await _scalar(engine, "SELECT count(*) FROM observation") == 8
+    assert await _scalar(engine, "SELECT count(*) FROM ingestion_batch") == 2
+    assert (
+        await _scalar(engine, "SELECT count(*) FROM ingestion_batch WHERE status = 'succeeded'")
+        == 2
+    )
+    async with engine.connect() as conn:
+        batch_counters = (
+            await conn.execute(
+                text(
+                    "SELECT series_id, rows_fetched, rows_inserted, rows_skipped_missing "
+                    "FROM ingestion_batch ORDER BY series_id"
+                )
+            )
+        ).all()
+    assert [tuple(row) for row in batch_counters] == [
+        ("fred.DGS10", 3, 2, 1),
+        ("fred.PAYEMS", 6, 6, 0),
+    ]
 
 
 @pytest.mark.parametrize("run_status", ["running", "failed"])
