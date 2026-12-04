@@ -362,16 +362,12 @@ async def test_valid_empty_vintage_commits_and_advances_cursor_on_resume(
                 "count": 1,
                 "offset": 0,
                 "limit": 1000,
-                "observations": [
-                    {"date": "2024-01-01", "PAYEMS_20240308": "157000"}
-                ],
+                "observations": [{"date": "2024-01-01", "PAYEMS_20240308": "157000"}],
             },
         )
 
     source = _source(make_client, handler, vintage_batch_size=1)
-    first = await run_source_sync(
-        engine, source, REGISTRY, requested=["PAYEMS"], today=TODAY
-    )
+    first = await run_source_sync(engine, source, REGISTRY, requested=["PAYEMS"], today=TODAY)
 
     assert first.status == "failed"
     assert first.results[0].status == "failed"
@@ -399,8 +395,7 @@ async def test_valid_empty_vintage_commits_and_advances_cursor_on_resume(
         ).one()
 
     assert [
-        (row.batch_key, row.status, row.rows_fetched, row.rows_inserted)
-        for row in first_batches
+        (row.batch_key, row.status, row.rows_fetched, row.rows_inserted) for row in first_batches
     ] == [
         (f"fred-vintages:{VINTAGE_DATES[0]}:{VINTAGE_DATES[0]}", "succeeded", 0, 0),
         (f"fred-vintages:{VINTAGE_DATES[1]}:{VINTAGE_DATES[1]}", "failed", 0, 0),
@@ -409,9 +404,7 @@ async def test_valid_empty_vintage_commits_and_advances_cursor_on_resume(
     assert first_state.provider_cursor == {"last_vintage_date": VINTAGE_DATES[0]}
 
     fail_second_vintage["enabled"] = False
-    resumed = await run_source_sync(
-        engine, source, REGISTRY, requested=["PAYEMS"], today=TODAY
-    )
+    resumed = await run_source_sync(engine, source, REGISTRY, requested=["PAYEMS"], today=TODAY)
     assert resumed.run_id == first.run_id
     assert resumed.status == "succeeded"
     assert resumed.results[0].rows_fetched == 1
@@ -431,9 +424,7 @@ async def test_valid_empty_vintage_commits_and_advances_cursor_on_resume(
     assert state.last_vintage_date == date.fromisoformat(VINTAGE_DATES[1])
     assert state.provider_cursor == {"last_vintage_date": VINTAGE_DATES[1]}
 
-    second_run = await run_source_sync(
-        engine, source, REGISTRY, requested=["PAYEMS"], today=TODAY
-    )
+    second_run = await run_source_sync(engine, source, REGISTRY, requested=["PAYEMS"], today=TODAY)
     assert second_run.status == "succeeded"
     assert observation_vintages.count(VINTAGE_DATES[0]) == 1
     assert observation_vintages.count(VINTAGE_DATES[1]) == 5
