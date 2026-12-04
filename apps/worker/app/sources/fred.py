@@ -224,9 +224,7 @@ class FredSource(Source):
                 {
                     "observations": normalized,
                     "_fred_count": count,
-                    "_fred_empty_response": (
-                        (count == 0 and not observations) or sentinel_empty
-                    ),
+                    "_fred_empty_response": ((count == 0 and not observations) or sentinel_empty),
                     "_fred_sentinel_empty": sentinel_empty,
                 }
             )
@@ -256,10 +254,13 @@ class FredSource(Source):
         if vintage_dates != ["2006-02-03"] or len(observations) != 1:
             return False
         vintage_column = f"{source_code}_20060203"
-        return observations[0] == {
-            "date": "1982-12-31",
-            vintage_column: ".",
-        }
+        return bool(
+            observations[0]
+            == {
+                "date": "1982-12-31",
+                vintage_column: ".",
+            }
+        )
 
     @staticmethod
     def _normalize_vintage_matrix(
@@ -419,14 +420,8 @@ class FredSource(Source):
             page.get("_fred_empty_response") is True
             and not page.get("observations")
             and (
-                (
-                    page.get("_fred_count") == 0
-                    and page.get("_fred_sentinel_empty") is not True
-                )
-                or (
-                    page.get("_fred_count") == 1
-                    and page.get("_fred_sentinel_empty") is True
-                )
+                (page.get("_fred_count") == 0 and page.get("_fred_sentinel_empty") is not True)
+                or (page.get("_fred_count") == 1 and page.get("_fred_sentinel_empty") is True)
             )
             for page in payload
         )

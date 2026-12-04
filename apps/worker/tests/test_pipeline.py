@@ -430,7 +430,6 @@ async def test_valid_empty_vintage_commits_and_advances_cursor_on_resume(
     assert observation_vintages.count(VINTAGE_DATES[1]) == 5
 
 
-
 @pytest.mark.parametrize("series_code", ["DGS5", "DGS10"])
 async def test_production_placeholder_empty_batch_checkpoints_and_resumes(
     engine: AsyncEngine, make_client: Factory, series_code: str
@@ -450,7 +449,8 @@ async def test_production_placeholder_empty_batch_checkpoints_and_resumes(
         if request.url.path.endswith("/series/vintagedates"):
             realtime_start = request.url.params.get("realtime_start")
             dates = [
-                value for value in vintage_dates
+                value
+                for value in vintage_dates
                 if realtime_start is None or value >= realtime_start
             ]
             offset = int(request.url.params.get("offset", "0"))
@@ -473,9 +473,7 @@ async def test_production_placeholder_empty_batch_checkpoints_and_resumes(
                     "count": 1,
                     "offset": 0,
                     "limit": 1000,
-                    "observations": [
-                        {"date": "1982-12-31", f"{series_code}_20060203": "."}
-                    ],
+                    "observations": [{"date": "1982-12-31", f"{series_code}_20060203": "."}],
                 },
             )
         if fail_second["enabled"]:
@@ -486,16 +484,12 @@ async def test_production_placeholder_empty_batch_checkpoints_and_resumes(
                 "count": 1,
                 "offset": 0,
                 "limit": 1000,
-                "observations": [
-                    {"date": "2024-01-01", f"{series_code}_20060206": "4.5"}
-                ],
+                "observations": [{"date": "2024-01-01", f"{series_code}_20060206": "4.5"}],
             },
         )
 
     source = _source(make_client, handler, vintage_batch_size=1)
-    first = await run_source_sync(
-        engine, source, registry, requested=[series_code], today=TODAY
-    )
+    first = await run_source_sync(engine, source, registry, requested=[series_code], today=TODAY)
 
     assert first.status == "failed"
     assert first.results[0].status == "failed"
@@ -531,15 +525,16 @@ async def test_production_placeholder_empty_batch_checkpoints_and_resumes(
     ]
     assert state.last_vintage_date == date.fromisoformat(vintage_dates[0])
     assert state.provider_cursor == {"last_vintage_date": vintage_dates[0]}
-    assert await _scalar(
-        engine,
-        f"SELECT count(*) FROM observation WHERE series_id = 'fred.{series_code}'",
-    ) == 0
+    assert (
+        await _scalar(
+            engine,
+            f"SELECT count(*) FROM observation WHERE series_id = 'fred.{series_code}'",
+        )
+        == 0
+    )
 
     fail_second["enabled"] = False
-    resumed = await run_source_sync(
-        engine, source, registry, requested=[series_code], today=TODAY
-    )
+    resumed = await run_source_sync(engine, source, registry, requested=[series_code], today=TODAY)
 
     assert resumed.run_id == first.run_id
     assert resumed.status == "succeeded"
@@ -559,10 +554,13 @@ async def test_production_placeholder_empty_batch_checkpoints_and_resumes(
         ).one()
     assert final_state.last_vintage_date == date.fromisoformat(vintage_dates[1])
     assert final_state.provider_cursor == {"last_vintage_date": vintage_dates[1]}
-    assert await _scalar(
-        engine,
-        f"SELECT count(*) FROM observation WHERE series_id = 'fred.{series_code}'",
-    ) == 1
+    assert (
+        await _scalar(
+            engine,
+            f"SELECT count(*) FROM observation WHERE series_id = 'fred.{series_code}'",
+        )
+        == 1
+    )
 
     subsequent = await run_source_sync(
         engine, source, registry, requested=[series_code], today=TODAY

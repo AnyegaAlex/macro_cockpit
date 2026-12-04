@@ -184,7 +184,6 @@ async def test_observation_row_missing_requested_vintage_column_is_rejected(
         await source.fetch(series_code)
 
 
-
 @pytest.mark.parametrize("series_code", ["DGS5", "DGS10"])
 async def test_production_placeholder_sentinel_is_accepted_as_empty_vintage(
     make_client: Factory, series_code: str
@@ -238,9 +237,7 @@ async def test_placeholder_on_an_ordinary_observation_date_is_not_empty_batch(
             return httpx.Response(200, json=_vintages_response(["2006-02-03"]))
         return httpx.Response(
             200,
-            json=_matrix_response(
-                [{"date": "2006-02-02", f"{series_code}_20060203": "."}]
-            ),
+            json=_matrix_response([{"date": "2006-02-02", f"{series_code}_20060203": "."}]),
         )
 
     source = _source(make_client(handler))
@@ -293,9 +290,7 @@ async def test_unexpected_vintage_column_near_sentinel_shape_is_rejected(
             return httpx.Response(200, json=_vintages_response(["2006-02-03"]))
         return httpx.Response(
             200,
-            json=_matrix_response(
-                [{"date": "1982-12-31", f"{series_code}_20060131": "."}]
-            ),
+            json=_matrix_response([{"date": "1982-12-31", f"{series_code}_20060131": "."}]),
         )
 
     source = _source(make_client(handler))
