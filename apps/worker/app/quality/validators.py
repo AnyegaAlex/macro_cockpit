@@ -12,15 +12,21 @@ from app.sources.base import ParsedRow
 MAX_FUTURE_DAYS = 7
 
 
-def validate_rows(source_code: str, rows: Sequence[ParsedRow], *, today: date) -> None:
+def validate_rows(
+    source_code: str,
+    rows: Sequence[ParsedRow],
+    *,
+    today: date,
+    allow_empty: bool = False,
+) -> None:
     """Raise DataValidationError when rows violate a storage rule.
 
     Rules:
-      - at least one row
+      - at least one row unless the source explicitly validated an empty response
       - obs_date and vintage_date are not more than MAX_FUTURE_DAYS in the future
       - a (obs_date, vintage_date) pair never appears twice with different values
     """
-    if not rows:
+    if not rows and not allow_empty:
         raise DataValidationError(f"{source_code}: source returned no usable observations")
 
     limit = today + timedelta(days=MAX_FUTURE_DAYS)
