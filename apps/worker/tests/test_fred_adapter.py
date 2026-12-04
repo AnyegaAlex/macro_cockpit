@@ -319,7 +319,7 @@ async def test_fetch_fails_when_observation_pages_run_short(make_client: Factory
 
     source = _source(make_client(handler), page_limit=2)
     with pytest.raises(SourceError, match="empty page"):
-        await source.fetch("DGS10")
+        await source.fetch("PAYEMS")
 
 
 async def test_retries_transient_errors_then_succeeds(make_client: Factory) -> None:
