@@ -8,6 +8,7 @@ new and revised observations for the selected vintages, not a repeated history.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections.abc import AsyncIterator
 from datetime import date, datetime
@@ -26,6 +27,10 @@ MAX_PAGE_LIMIT = 100_000
 VINTAGE_DATES_PAGE_LIMIT = 10_000
 # Smaller batches limit the size and duration of historical backfill requests.
 MAX_VINTAGE_DATES_PER_REQUEST = 20
+# These long-running daily series need narrower observation responses.
+SINGLE_VINTAGE_SERIES = frozenset({"DFF", "DGS5", "DGS10"})
+SMALL_OBSERVATION_PAGE_LIMIT = 1_000
+logger = logging.getLogger(__name__)
 
 
 class FredSource(Source):
@@ -99,8 +104,9 @@ class FredSource(Source):
         if not new_vintage_dates and last_vintage_date is None:
             raise SourceError(f"FRED returned no vintage dates for {source_code}")
 
-        for start in range(0, len(new_vintage_dates), self._vintage_batch_size):
-            batch_dates = new_vintage_dates[start : start + self._vintage_batch_size]
+        batch_size = 1 if source_code in SINGLE_VINTAGE_SERIES else self._vintage_batch_size
+        for start in range(0, len(new_vintage_dates), batch_size):
+            batch_dates = new_vintage_dates[start : start + batch_size]
 
             async def load(batch: list[str] = batch_dates) -> list[dict[str, Any]]:
                 return await self._fetch_observation_batch(source_code, batch)
@@ -166,6 +172,11 @@ class FredSource(Source):
         pages: list[dict[str, Any]] = []
         expected: int | None = None
         offset = 0
+        page_limit = (
+            min(self._page_limit, SMALL_OBSERVATION_PAGE_LIMIT)
+            if source_code in SINGLE_VINTAGE_SERIES
+            else self._page_limit
+        )
         while True:
             params = {
                 "series_id": source_code,
@@ -174,7 +185,7 @@ class FredSource(Source):
                 "output_type": "3",
                 "vintage_dates": ",".join(vintage_dates),
                 "sort_order": "asc",
-                "limit": str(self._page_limit),
+                "limit": str(page_limit),
                 "offset": str(offset),
             }
             page = await self._get_json("series/observations", params, source_code)
@@ -253,13 +264,42 @@ class FredSource(Source):
                 await asyncio.sleep(delay)
             self._next_request_at = time.monotonic() + self._min_request_interval_seconds
 
+        request_started = time.monotonic()
+        request_metadata = {
+            "endpoint": endpoint,
+            "series_id": source_code,
+            "vintage_count": len(params.get("vintage_dates", "").split(","))
+            if params.get("vintage_dates")
+            else 0,
+            "limit": int(params["limit"]) if "limit" in params else None,
+            "offset": int(params["offset"]) if "offset" in params else None,
+            "observation_start": params.get("observation_start"),
+            "observation_end": params.get("observation_end"),
+        }
         try:
             response = await self._client.get(f"{self._base_url}/{endpoint}", params=params)
         except httpx.TransportError as exc:
-            # The exception text can contain the request URL, which includes the API key.
+            # Never log request params or exception text: both can expose the API key.
+            logger.warning(
+                "FRED request failed",
+                extra={
+                    **request_metadata,
+                    "elapsed_seconds": round(time.monotonic() - request_started, 3),
+                    "error_type": type(exc).__name__,
+                },
+            )
             raise RetryableSourceError(
                 f"FRED transport error for {source_code}: {type(exc).__name__}"
             ) from None
+        logger.info(
+            "FRED request completed",
+            extra={
+                **request_metadata,
+                "status_code": response.status_code,
+                "response_bytes": len(response.content),
+                "elapsed_seconds": round(time.monotonic() - request_started, 3),
+            },
+        )
         status = response.status_code
         if status == 429 or status >= 500:
             raise RetryableSourceError(f"FRED returned HTTP {status} for {source_code}")
