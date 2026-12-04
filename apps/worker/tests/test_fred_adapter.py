@@ -255,7 +255,7 @@ async def test_retries_transient_errors_then_succeeds(make_client: Factory) -> N
             return httpx.Response(200, json=_vintages_response())
         return httpx.Response(
             200,
-            json=_matrix_response([{"date": "2024-01-01", "DGS10_20240202": "3.95"}]),
+            json=_matrix_response([{"date": "2024-01-01", "PAYEMS_20240202": "157000"}]),
         )
 
     source = _source(make_client(handler))
