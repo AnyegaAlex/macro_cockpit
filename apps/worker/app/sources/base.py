@@ -8,6 +8,7 @@ to_observations (attach the internal series id). The pipeline only knows this in
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -43,15 +44,35 @@ class Observation:
     value: Decimal
 
 
+@dataclass(frozen=True, slots=True)
+class SourceBatch:
+    """One independently fetchable and checkpointable unit of source data."""
+
+    batch_key: str
+    cursor_after: dict[str, Any]
+    fetch: Callable[[], Awaitable[list[dict[str, Any]]]]
+
+
 class Source(ABC):
-    """Adapter interface. One subclass per data provider."""
+    """Adapter. Incremental providers can expose multiple durable fetch batches."""
 
     source_id: str
     vintage_method: str = "provider"
+    supports_incremental_sync: bool = False
 
     @abstractmethod
     async def fetch(self, source_code: str) -> list[dict[str, Any]]:
         """Download every page of raw payload for one series."""
+
+    async def iter_batches(
+        self, source_code: str, cursor: dict[str, Any] | None = None
+    ) -> AsyncIterator[SourceBatch]:
+        """Yield one batch for providers that do not yet expose incremental cursors."""
+
+        async def load() -> list[dict[str, Any]]:
+            return await self.fetch(source_code)
+
+        yield SourceBatch(batch_key="full", cursor_after=cursor or {}, fetch=load)
 
     @abstractmethod
     def parse(self, source_code: str, payload: list[dict[str, Any]]) -> ParsedSeries:
