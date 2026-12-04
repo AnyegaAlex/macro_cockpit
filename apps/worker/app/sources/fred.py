@@ -172,9 +172,11 @@ class FredSource(Source):
         pages: list[dict[str, Any]] = []
         expected: int | None = None
         offset = 0
-        page_limit = min(self._page_limit, SMALL_OBSERVATION_PAGE_LIMIT) if (
-            source_code in SINGLE_VINTAGE_SERIES
-        ) else self._page_limit
+        page_limit = (
+            min(self._page_limit, SMALL_OBSERVATION_PAGE_LIMIT)
+            if source_code in SINGLE_VINTAGE_SERIES
+            else self._page_limit
+        )
         while True:
             params = {
                 "series_id": source_code,
