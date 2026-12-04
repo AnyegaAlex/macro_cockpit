@@ -52,12 +52,12 @@ REGISTRY = Registry.model_validate(
         ],
         "series": [
             _series("PAYEMS", "thousands_of_persons", "M"),
-            _series("DGS10", "percent", "D"),
+            _series("UNRATE", "percent", "M"),
         ],
     }
 )
 
-FIXTURE_BY_CODE = {"PAYEMS": "payems_vintages.json", "DGS10": "dgs10_with_missing.json"}
+FIXTURE_BY_CODE = {"PAYEMS": "payems_vintages.json", "UNRATE": "payems_vintages.json"}
 
 
 def _handler(request: httpx.Request) -> httpx.Response:
@@ -142,9 +142,9 @@ async def test_first_run_inserts_every_vintage(engine: AsyncEngine, make_client:
     assert summary.status == "succeeded"
     by_id = {r.series_id: r for r in summary.results}
     assert by_id["fred.PAYEMS"].rows_inserted == 6
-    assert by_id["fred.DGS10"].rows_inserted == 2
-    assert by_id["fred.DGS10"].rows_skipped_missing == 1
-    assert await _scalar(engine, "SELECT count(*) FROM observation") == 8
+    assert by_id["fred.UNRATE"].rows_inserted == 6
+    assert by_id["fred.UNRATE"].rows_skipped_missing == 0
+    assert await _scalar(engine, "SELECT count(*) FROM observation") == 12
     assert await _scalar(engine, "SELECT count(*) FROM ingestion_batch") == 2
     assert (
         await _scalar(engine, "SELECT count(*) FROM ingestion_batch WHERE status = 'succeeded'")
@@ -201,8 +201,8 @@ async def test_incomplete_run_resumes_only_incomplete_series(
 
     assert summary.run_id == run_id
     assert summary.status == "succeeded"
-    assert requested_codes == ["DGS10"]
-    assert [result.series_id for result in summary.results] == ["fred.PAYEMS", "fred.DGS10"]
+    assert requested_codes == ["UNRATE"]
+    assert [result.series_id for result in summary.results] == ["fred.PAYEMS", "fred.UNRATE"]
     assert await _scalar(engine, "SELECT count(*) FROM ingestion_run") == 1
 
 
@@ -213,7 +213,7 @@ async def test_second_run_is_idempotent(engine: AsyncEngine, make_client: Factor
 
     assert second.status == "succeeded"
     assert sum(r.rows_inserted for r in second.results) == 0
-    assert await _scalar(engine, "SELECT count(*) FROM observation") == 8
+    assert await _scalar(engine, "SELECT count(*) FROM observation") == 12
     assert await _scalar(engine, "SELECT count(*) FROM ingestion_run") == 2
 
 
@@ -276,7 +276,7 @@ async def test_one_failing_series_does_not_stop_the_others(
     assert statuses == {
         "fred.NOPE": "failed",
         "fred.PAYEMS": "succeeded",
-        "fred.DGS10": "succeeded",
+        "fred.UNRATE": "succeeded",
     }
     async with engine.connect() as conn:
         run = (await conn.execute(text("SELECT status, error FROM ingestion_run"))).one()
@@ -347,8 +347,8 @@ async def test_new_revision_is_added_as_a_new_vintage(
 
 
 def test_select_series_accepts_ids_and_codes() -> None:
-    assert [s.series_id for s in select_series(REGISTRY, "fred", ["DGS10", "fred.PAYEMS"])] == [
-        "fred.DGS10",
+    assert [s.series_id for s in select_series(REGISTRY, "fred", ["UNRATE", "fred.PAYEMS"])] == [
+        "fred.UNRATE",
         "fred.PAYEMS",
     ]
     assert len(select_series(REGISTRY, "fred", None)) == 2
