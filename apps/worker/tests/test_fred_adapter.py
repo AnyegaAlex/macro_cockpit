@@ -121,6 +121,35 @@ async def test_problem_daily_series_use_single_vintage_and_small_pages(
     assert all(request.url.params["offset"] == "0" for request in requested)
 
 
+@pytest.mark.parametrize("series_code", ["DFF", "DGS5", "DGS10"])
+async def test_problem_daily_series_follow_observation_pagination(
+    make_client: Factory, series_code: str
+) -> None:
+    requested: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/vintagedates"):
+            return httpx.Response(200, json=_vintages_response([VINTAGES[0]]))
+        requested.append(request)
+        offset = int(request.url.params["offset"])
+        rows = (
+            [
+                {"date": "2024-01-01", f"{series_code}_20240202": "1.0"},
+                {"date": "2024-01-02", f"{series_code}_20240202": "1.1"},
+            ]
+            if offset == 0
+            else [{"date": "2024-01-03", f"{series_code}_20240202": "1.2"}]
+        )
+        return httpx.Response(200, json=_matrix_response(rows, count=3, offset=offset))
+
+    source = _source(make_client(handler), page_limit=2)
+    pages = await source.fetch(series_code)
+
+    assert len(pages) == 2
+    assert [request.url.params["limit"] for request in requested] == ["2", "2"]
+    assert [request.url.params["offset"] for request in requested] == ["0", "2"]
+
+
 async def test_fetch_splits_large_vintage_lists_into_bounded_batches(
     make_client: Factory,
 ) -> None:
@@ -207,7 +236,7 @@ async def test_fetch_fails_when_observation_pages_run_short(make_client: Factory
         if request.url.path.endswith("/series/vintagedates"):
             return httpx.Response(200, json=_vintages_response())
         offset = int(request.url.params["offset"])
-        rows = [] if offset else [{"date": "2024-01-01", "DGS10_20240202": "3.95"}]
+        rows = [] if offset else [{"date": "2024-01-01", "PAYEMS_20240202": "157000"}]
         return httpx.Response(200, json=_matrix_response(rows, count=5, offset=offset))
 
     source = _source(make_client(handler), page_limit=2)
@@ -230,7 +259,7 @@ async def test_retries_transient_errors_then_succeeds(make_client: Factory) -> N
         )
 
     source = _source(make_client(handler))
-    pages = await source.fetch("DGS10")
+    pages = await source.fetch("PAYEMS")
     assert calls["n"] == 4
     assert len(pages) == 1
 
