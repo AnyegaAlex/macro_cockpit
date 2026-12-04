@@ -203,6 +203,16 @@ class FredSource(Source):
                 raise SourceError(
                     f"FRED returned observations with count zero for {source_code}"
                 )
+            if count == 0:
+                logger.info(
+                    "FRED returned an empty observation vintage",
+                    extra={
+                        "series_id": source_code,
+                        "vintage_dates": vintage_dates,
+                        "response_count": count,
+                        "response_body": page,
+                    },
+                )
             normalized = self._normalize_vintage_matrix(
                 source_code, observations, vintage_dates=vintage_dates
             )
