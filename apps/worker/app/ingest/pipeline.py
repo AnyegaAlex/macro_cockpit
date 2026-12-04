@@ -227,9 +227,7 @@ async def _completed_batch_metrics(
             )
         ).one_or_none()
     if row is None:
-        raise RuntimeError(
-            f"Completed ingestion batch disappeared: {series_id}/{batch_key}"
-        )
+        raise RuntimeError(f"Completed ingestion batch disappeared: {series_id}/{batch_key}")
     return int(row[0]), int(row[1]), int(row[2]), int(row[3])
 
 
