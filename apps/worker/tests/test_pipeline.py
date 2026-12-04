@@ -132,8 +132,9 @@ async def test_first_run_inserts_every_vintage(engine: AsyncEngine, make_client:
     assert await _scalar(engine, "SELECT count(*) FROM observation") == 8
 
 
-async def test_interrupted_run_resumes_only_incomplete_series(
-    engine: AsyncEngine, make_client: Factory
+@pytest.mark.parametrize("run_status", ["running", "failed"])
+async def test_incomplete_run_resumes_only_incomplete_series(
+    engine: AsyncEngine, make_client: Factory, run_status: str
 ) -> None:
     detail = {
         "series": [
@@ -153,10 +154,12 @@ async def test_interrupted_run_resumes_only_incomplete_series(
         run_id = (
             await conn.execute(
                 text(
-                    "INSERT INTO ingestion_run (source_id, series_requested, detail) "
-                    "VALUES ('fred', 2, CAST(:detail AS jsonb)) RETURNING run_id"
+                    "INSERT INTO ingestion_run "
+                    "(source_id, series_requested, detail, status, finished_at) "
+                    "VALUES ('fred', 2, CAST(:detail AS jsonb), :status, "
+                    "CASE WHEN :status = 'failed' THEN now() ELSE NULL END) RETURNING run_id"
                 ),
-                {"detail": json.dumps(detail)},
+                {"detail": json.dumps(detail), "status": run_status},
             )
         ).scalar_one()
 
