@@ -38,9 +38,13 @@ def upgrade() -> None:
             status         text NOT NULL DEFAULT 'running'
                 CHECK (status IN ('running', 'succeeded', 'failed')),
             attempt_count  integer NOT NULL DEFAULT 1 CHECK (attempt_count > 0),
-            rows_fetched   integer NOT NULL DEFAULT 0 CHECK (rows_fetched >= 0),
-            rows_inserted  integer NOT NULL DEFAULT 0 CHECK (rows_inserted >= 0),
-            error          text,
+            rows_fetched           integer NOT NULL DEFAULT 0 CHECK (rows_fetched >= 0),
+            rows_inserted          integer NOT NULL DEFAULT 0 CHECK (rows_inserted >= 0),
+            rows_skipped_missing   integer NOT NULL DEFAULT 0
+                CHECK (rows_skipped_missing >= 0),
+            rows_skipped_future    integer NOT NULL DEFAULT 0
+                CHECK (rows_skipped_future >= 0),
+            error                  text,
             started_at     timestamptz NOT NULL DEFAULT now(),
             finished_at    timestamptz,
             UNIQUE (run_id, series_id, batch_key)
