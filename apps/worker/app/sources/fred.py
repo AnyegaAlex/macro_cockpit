@@ -253,9 +253,9 @@ class FredSource(Source):
         """
         if source_code not in {"DGS5", "DGS10"} or count != 1:
             return False
-        if len(vintage_dates) != 1 or len(observations) != 1:
+        if vintage_dates != ["2006-02-03"] or len(observations) != 1:
             return False
-        vintage_column = f"{source_code}_{vintage_dates[0].replace('-', '')}"
+        vintage_column = f"{source_code}_20060203"
         return observations[0] == {
             "date": "1982-12-31",
             vintage_column: ".",
