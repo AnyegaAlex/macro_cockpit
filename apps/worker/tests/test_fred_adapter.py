@@ -393,7 +393,9 @@ async def test_numeric_series_ids_use_xml_safe_vintage_column_prefix(
 ) -> None:
     source = _source(make_client(lambda r: httpx.Response(200, json={})))
     rows = source._normalize_vintage_matrix(
-        "123ABC", [{"date": "2024-01-01", "_123ABC_20240202": "1.25"}]
+        "123ABC",
+        [{"date": "2024-01-01", "_123ABC_20240202": "1.25"}],
+        vintage_dates=["2024-02-02"],
     )
     assert rows == [{"date": "2024-01-01", "realtime_start": "2024-02-02", "value": "1.25"}]
 
