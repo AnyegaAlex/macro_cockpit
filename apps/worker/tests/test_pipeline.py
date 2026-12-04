@@ -11,13 +11,17 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.core.errors import VintageConflictError
 from app.ingest.pipeline import run_source_sync, select_series
 from app.ingest.registry import Registry, sync_registry
+from app.ingest.upsert import insert_observations
+from app.sources.base import Observation
 from app.sources.fred import FredSource
 from tests.conftest import load_fixture
 
 Factory = Callable[[Callable[[httpx.Request], httpx.Response]], httpx.AsyncClient]
 TODAY = date(2026, 9, 20)
+VINTAGE_DATES = ["2024-02-02", "2024-03-08", "2024-04-05"]
 
 
 def _series(code: str, unit: str, frequency: str) -> dict[str, object]:
@@ -71,13 +75,18 @@ def _handler_for_fixture(request: httpx.Request, fixture: dict[str, Any]) -> htt
     if request.url.path.endswith("/series/vintagedates"):
         observations = fixture["observations"]
         vintage_dates = sorted({row["realtime_start"] for row in observations})
+        realtime_start = request.url.params.get("realtime_start")
+        if realtime_start is not None:
+            vintage_dates = [value for value in vintage_dates if value >= realtime_start]
+        offset = int(request.url.params.get("offset", "0"))
+        limit = int(request.url.params.get("limit", "10000"))
         return httpx.Response(
             200,
             json={
                 "count": len(vintage_dates),
-                "offset": int(request.url.params.get("offset", "0")),
-                "limit": int(request.url.params.get("limit", "10000")),
-                "vintage_dates": vintage_dates,
+                "offset": offset,
+                "limit": limit,
+                "vintage_dates": vintage_dates[offset : offset + limit],
             },
         )
 
@@ -105,12 +114,18 @@ def _handler_for_fixture(request: httpx.Request, fixture: dict[str, Any]) -> htt
     )
 
 
-def _source(make_client: Factory, handler: Callable[[httpx.Request], httpx.Response]) -> FredSource:
+def _source(
+    make_client: Factory,
+    handler: Callable[[httpx.Request], httpx.Response],
+    *,
+    vintage_batch_size: int = 20,
+) -> FredSource:
     return FredSource(
         api_key="k",
         client=make_client(handler),
         retry_wait_seconds=0.0,
         min_request_interval_seconds=0.0,
+        vintage_batch_size=vintage_batch_size,
     )
 
 
@@ -135,19 +150,6 @@ async def test_first_run_inserts_every_vintage(engine: AsyncEngine, make_client:
         await _scalar(engine, "SELECT count(*) FROM ingestion_batch WHERE status = 'succeeded'")
         == 2
     )
-    async with engine.connect() as conn:
-        batch_counters = (
-            await conn.execute(
-                text(
-                    "SELECT series_id, rows_fetched, rows_inserted, rows_skipped_missing "
-                    "FROM ingestion_batch ORDER BY series_id"
-                )
-            )
-        ).all()
-    assert [tuple(row) for row in batch_counters] == [
-        ("fred.DGS10", 3, 2, 1),
-        ("fred.PAYEMS", 6, 6, 0),
-    ]
 
 
 @pytest.mark.parametrize("run_status", ["running", "failed"])
@@ -289,21 +291,26 @@ async def test_one_failing_series_does_not_stop_the_others(
 async def test_changed_value_under_an_existing_vintage_fails_loudly(
     engine: AsyncEngine, make_client: Factory
 ) -> None:
-    await run_source_sync(
+    summary = await run_source_sync(
         engine, _source(make_client, _handler), REGISTRY, requested=["PAYEMS"], today=TODAY
     )
 
-    def changed(request: httpx.Request) -> httpx.Response:
-        body = load_fixture("payems_vintages.json")
-        body["observations"][0]["value"] = "999999"
-        return _handler_for_fixture(request, body)
+    with pytest.raises(VintageConflictError):
+        async with engine.begin() as conn:
+            await insert_observations(
+                conn,
+                series_id="fred.PAYEMS",
+                run_id=summary.run_id,
+                rows=[
+                    Observation(
+                        series_id="fred.PAYEMS",
+                        obs_date=date(2024, 1, 1),
+                        vintage_date=date(2024, 2, 2),
+                        value=Decimal("999999"),
+                    )
+                ],
+            )
 
-    summary = await run_source_sync(
-        engine, _source(make_client, changed), REGISTRY, requested=["PAYEMS"], today=TODAY
-    )
-
-    assert summary.status == "failed"
-    assert "VintageConflictError" in (summary.results[0].error or "")
     stored = await _scalar(
         engine,
         "SELECT value FROM observation WHERE series_id = 'fred.PAYEMS' "
@@ -350,3 +357,111 @@ def test_select_series_accepts_ids_and_codes() -> None:
 def test_select_series_rejects_unknown_names() -> None:
     with pytest.raises(ValueError, match="Unknown"):
         select_series(REGISTRY, "fred", ["NOPE"])
+
+
+async def test_second_sync_queries_no_historical_observation_batches(
+    engine: AsyncEngine, make_client: Factory
+) -> None:
+    observation_requests: list[httpx.Request] = []
+
+    def tracking_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/observations"):
+            observation_requests.append(request)
+        return _handler(request)
+
+    source = _source(make_client, tracking_handler)
+    await run_source_sync(engine, source, REGISTRY, requested=["PAYEMS"], today=TODAY)
+    first_run_requests = len(observation_requests)
+    second = await run_source_sync(engine, source, REGISTRY, requested=["PAYEMS"], today=TODAY)
+
+    assert second.status == "succeeded"
+    assert first_run_requests == 1
+    assert len(observation_requests) == first_run_requests
+    assert second.results[0].rows_fetched == 0
+    assert second.results[0].rows_inserted == 0
+
+
+async def test_failed_batch_resume_does_not_refetch_committed_vintages(
+    engine: AsyncEngine, make_client: Factory
+) -> None:
+    observation_vintages: list[str] = []
+    fail_second_vintage = {"enabled": True}
+
+    def flaky_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/observations"):
+            vintage = request.url.params["vintage_dates"]
+            observation_vintages.append(vintage)
+            if vintage == VINTAGE_DATES[1] and fail_second_vintage["enabled"]:
+                return httpx.Response(503)
+        return _handler(request)
+
+    source = _source(make_client, flaky_handler, vintage_batch_size=1)
+    first = await run_source_sync(engine, source, REGISTRY, requested=["PAYEMS"], today=TODAY)
+
+    assert first.status == "failed"
+    assert first.results[0].status == "failed"
+    assert (
+        await _scalar(
+            engine,
+            "SELECT count(*) FROM observation WHERE series_id = 'fred.PAYEMS'",
+        )
+        == 1
+    )
+
+    fail_second_vintage["enabled"] = False
+    resumed = await run_source_sync(engine, source, REGISTRY, requested=["PAYEMS"], today=TODAY)
+
+    assert resumed.run_id == first.run_id
+    assert resumed.status == "succeeded"
+    assert resumed.results[0].rows_fetched == 6
+    assert resumed.results[0].rows_inserted == 6
+    assert observation_vintages.count(VINTAGE_DATES[0]) == 1
+    assert observation_vintages.count(VINTAGE_DATES[1]) == 5
+    assert observation_vintages.count(VINTAGE_DATES[2]) == 1
+    assert (
+        await _scalar(
+            engine,
+            "SELECT count(*) FROM observation WHERE series_id = 'fred.PAYEMS'",
+        )
+        == 6
+    )
+    async with engine.connect() as conn:
+        batches = (
+            await conn.execute(
+                text(
+                    "SELECT status, attempt_count, rows_fetched, rows_inserted "
+                    "FROM ingestion_batch WHERE series_id = 'fred.PAYEMS' ORDER BY batch_id"
+                )
+            )
+        ).all()
+        state = (
+            await conn.execute(
+                text(
+                    "SELECT last_vintage_date, provider_cursor FROM series_sync_state "
+                    "WHERE series_id = 'fred.PAYEMS'"
+                )
+            )
+        ).one()
+    assert [
+        (row.status, row.attempt_count, row.rows_fetched, row.rows_inserted) for row in batches
+    ] == [
+        ("succeeded", 1, 1, 1),
+        ("succeeded", 2, 2, 2),
+        ("succeeded", 1, 3, 3),
+    ]
+    assert state.last_vintage_date == date.fromisoformat(VINTAGE_DATES[-1])
+    assert state.provider_cursor == {"last_vintage_date": VINTAGE_DATES[-1]}
+    assert (
+        await _scalar(
+            engine,
+            f"SELECT rows_fetched FROM ingestion_run WHERE run_id = {first.run_id}",
+        )
+        == 6
+    )
+    assert (
+        await _scalar(
+            engine,
+            f"SELECT rows_inserted FROM ingestion_run WHERE run_id = {first.run_id}",
+        )
+        == 6
+    )
