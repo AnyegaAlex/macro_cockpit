@@ -63,8 +63,7 @@ def upgrade() -> None:
     op.execute(
         """
         INSERT INTO series_sync_state (
-            series_id, source_id, provider_cursor, last_vintage_date,
-            last_successful_sync_at
+            series_id, source_id, provider_cursor, last_vintage_date
         )
         SELECT
             s.series_id,
@@ -73,8 +72,7 @@ def upgrade() -> None:
                 WHEN max(o.vintage_date) IS NULL THEN '{}'::jsonb
                 ELSE jsonb_build_object('last_vintage_date', max(o.vintage_date)::text)
             END,
-            max(o.vintage_date),
-            CASE WHEN max(o.vintage_date) IS NULL THEN NULL ELSE now() END
+            max(o.vintage_date)
         FROM series s
         LEFT JOIN observation o ON o.series_id = s.series_id
         WHERE s.source_id = 'fred'
