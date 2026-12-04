@@ -319,6 +319,98 @@ async def test_changed_value_under_an_existing_vintage_fails_loudly(
     assert stored == Decimal("157000")
 
 
+async def test_valid_empty_vintage_commits_and_advances_cursor(
+    engine: AsyncEngine, make_client: Factory
+) -> None:
+    observation_vintages: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/vintagedates"):
+            dates = VINTAGE_DATES[:2]
+            realtime_start = request.url.params.get("realtime_start")
+            if realtime_start is not None:
+                dates = [value for value in dates if value >= realtime_start]
+            offset = int(request.url.params.get("offset", "0"))
+            return httpx.Response(
+                200,
+                json={
+                    "count": len(dates),
+                    "offset": offset,
+                    "limit": 10_000,
+                    "vintage_dates": dates[offset:],
+                },
+            )
+
+        vintage = request.url.params["vintage_dates"]
+        observation_vintages.append(vintage)
+        if vintage == VINTAGE_DATES[0]:
+            return httpx.Response(
+                200,
+                json={
+                    "count": 0,
+                    "offset": 0,
+                    "limit": 1000,
+                    "observations": [],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "count": 1,
+                "offset": 0,
+                "limit": 1000,
+                "observations": [
+                    {"date": "2024-01-01", "PAYEMS_20240308": "157000"}
+                ],
+            },
+        )
+
+    source = _source(make_client, handler, vintage_batch_size=1)
+    first = await run_source_sync(
+        engine, source, REGISTRY, requested=["PAYEMS"], today=TODAY
+    )
+
+    assert first.status == "succeeded"
+    assert first.results[0].rows_fetched == 1
+    assert first.results[0].rows_inserted == 1
+    assert observation_vintages == VINTAGE_DATES[:2]
+
+    async with engine.connect() as conn:
+        batches = (
+            await conn.execute(
+                text(
+                    "SELECT batch_key, status, rows_fetched, rows_inserted "
+                    "FROM ingestion_batch WHERE run_id = :run_id "
+                    "AND series_id = 'fred.PAYEMS' ORDER BY batch_id"
+                ),
+                {"run_id": first.run_id},
+            )
+        ).all()
+        state = (
+            await conn.execute(
+                text(
+                    "SELECT last_vintage_date, provider_cursor FROM series_sync_state "
+                    "WHERE series_id = 'fred.PAYEMS'"
+                )
+            )
+        ).one()
+
+    assert [
+        (row.batch_key, row.status, row.rows_fetched, row.rows_inserted) for row in batches
+    ] == [
+        (f"fred-vintages:{VINTAGE_DATES[0]}:{VINTAGE_DATES[0]}", "succeeded", 0, 0),
+        (f"fred-vintages:{VINTAGE_DATES[1]}:{VINTAGE_DATES[1]}", "succeeded", 1, 1),
+    ]
+    assert state.last_vintage_date == date.fromisoformat(VINTAGE_DATES[1])
+    assert state.provider_cursor == {"last_vintage_date": VINTAGE_DATES[1]}
+
+    second = await run_source_sync(
+        engine, source, REGISTRY, requested=["PAYEMS"], today=TODAY
+    )
+    assert second.status == "succeeded"
+    assert observation_vintages == VINTAGE_DATES[:2]
+
+
 async def test_new_revision_is_added_as_a_new_vintage(
     engine: AsyncEngine, make_client: Factory
 ) -> None:
