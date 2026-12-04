@@ -32,6 +32,7 @@ class ParsedSeries:
     rows_fetched: int
     rows_skipped_missing: int
     rows_skipped_future: int = 0
+    valid_empty_response: bool = False
 
 
 @dataclass(frozen=True, slots=True)
