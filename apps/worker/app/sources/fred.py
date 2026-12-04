@@ -203,13 +203,12 @@ class FredSource(Source):
                 raise SourceError(
                     f"FRED returned observations with count zero for {source_code}"
                 )
-            if count == 0:
+            if source_code in {"DGS5", "DGS10"} and "2006-02-03" in vintage_dates:
                 logger.info(
-                    "FRED returned an empty observation vintage",
+                    "FRED targeted vintage response",
                     extra={
                         "series_id": source_code,
                         "vintage_dates": vintage_dates,
-                        "response_count": count,
                         "response_body": page,
                     },
                 )
