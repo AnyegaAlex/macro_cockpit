@@ -175,9 +175,7 @@ async def test_observation_row_missing_requested_vintage_column_is_rejected(
             return httpx.Response(200, json=_vintages_response(["2006-02-03"]))
         return httpx.Response(
             200,
-            json=_matrix_response(
-                [{"date": "2006-02-02", f"{series_code}_20060131": "4.5"}]
-            ),
+            json=_matrix_response([{"date": "2006-02-02", f"{series_code}_20060131": "4.5"}]),
         )
 
     source = _source(make_client(handler))
