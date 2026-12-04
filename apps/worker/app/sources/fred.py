@@ -200,9 +200,7 @@ class FredSource(Source):
             elif count != expected:
                 raise SourceError(f"FRED count for {source_code} changed while paging")
             if count == 0 and observations:
-                raise SourceError(
-                    f"FRED returned observations with count zero for {source_code}"
-                )
+                raise SourceError(f"FRED returned observations with count zero for {source_code}")
             if source_code in {"DGS5", "DGS10"} and "2006-02-03" in vintage_dates:
                 logger.info(
                     "FRED targeted vintage response",
@@ -237,9 +235,7 @@ class FredSource(Source):
     ) -> list[dict[str, Any]]:
         """Convert FRED output_type=3 wide rows to exact-date tall observations."""
         prefix = f"_{source_code}_" if source_code[:1].isdigit() else f"{source_code}_"
-        requested_columns = {
-            f"{prefix}{value.replace('-', '')}" for value in vintage_dates
-        }
+        requested_columns = {f"{prefix}{value.replace('-', '')}" for value in vintage_dates}
         normalized: list[dict[str, Any]] = []
         for row in observations:
             if not isinstance(row, dict) or not isinstance(row.get("date"), str):
