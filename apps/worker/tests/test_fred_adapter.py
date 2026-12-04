@@ -111,9 +111,9 @@ async def test_fetch_splits_large_vintage_lists_into_bounded_batches(
     source = _source(make_client(handler))
     pages = await source.fetch("DGS10")
 
-    assert len(pages) == 21
-    assert len(observation_batches) == 21
-    assert [len(batch) for batch in observation_batches] == [100] * 20 + [1]
+    assert len(pages) == 101
+    assert len(observation_batches) == 101
+    assert [len(batch) for batch in observation_batches] == [20] * 100 + [1]
     assert all(len(batch) <= MAX_VINTAGE_DATES_PER_REQUEST for batch in observation_batches)
     assert [value for batch in observation_batches for value in batch] == vintage_dates
 
@@ -303,3 +303,53 @@ async def test_to_observations_drops_exact_duplicates(make_client: Factory) -> N
 def test_empty_api_key_is_rejected() -> None:
     with pytest.raises(ValueError, match="api_key"):
         FredSource(api_key="", client=httpx.AsyncClient())
+
+
+async def test_iter_batches_fetches_only_vintages_after_cursor(
+    make_client: Factory,
+) -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path.endswith("/series/vintagedates"):
+            return httpx.Response(200, json=_vintages_response())
+        return httpx.Response(
+            200,
+            json=_matrix_response([{"date": "2024-01-01", "PAYEMS_20240405": "157050"}]),
+        )
+
+    source = _source(make_client(handler))
+    batches = [
+        batch async for batch in source.iter_batches("PAYEMS", {"last_vintage_date": "2024-03-08"})
+    ]
+
+    assert len(batches) == 1
+    assert batches[0].batch_key == "fred-vintages:2024-04-05:2024-04-05"
+    assert batches[0].cursor_after == {"last_vintage_date": "2024-04-05"}
+    vintage_request = seen[0]
+    assert vintage_request.url.params["realtime_start"] == "2024-03-08"
+    await batches[0].fetch()
+    observation_request = seen[1]
+    assert observation_request.url.params["vintage_dates"] == "2024-04-05"
+    assert observation_request.url.params["output_type"] == "3"
+
+
+async def test_iter_batches_without_new_vintages_makes_no_observation_request(
+    make_client: Factory,
+) -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=_vintages_response())
+
+    source = _source(make_client(handler))
+    batches = [
+        batch async for batch in source.iter_batches("PAYEMS", {"last_vintage_date": VINTAGES[-1]})
+    ]
+
+    assert batches == []
+    assert len(seen) == 1
+    assert seen[0].url.path.endswith("/series/vintagedates")
+    assert seen[0].url.params["realtime_start"] == VINTAGES[-1]

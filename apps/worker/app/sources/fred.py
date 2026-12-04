@@ -1,19 +1,15 @@
-"""FRED / ALFRED adapter.
+"""FRED / ALFRED adapter with incremental, checkpointable vintage batches.
 
-Fetch actual series vintage dates first, then request new/revised observations
-in bounded batches using FRED's vintage_dates parameter and output_type=3.
-FRED returns a wide matrix with one dynamically named column per vintage.
-Those column names carry the exact vintage date and are normalized to the
-worker's tall observation format before parsing.
-
-Do not split requests into realtime_start/realtime_end windows: FRED can clip
-realtime_start to the requested window and create false vintage dates.
+The adapter discovers vintage dates and requests only vintages newer than the
+last committed cursor. Observation batches use output_type=3 so FRED returns
+new and revised observations for the selected vintages, not a repeated history.
 """
 
 from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import AsyncIterator
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -23,19 +19,20 @@ from tenacity import AsyncRetrying, retry_if_exception_type, stop_after_attempt,
 
 from app.core.errors import DataValidationError, RetryableSourceError, SourceError
 from app.quality.validators import validate_rows
-from app.sources.base import Observation, ParsedRow, ParsedSeries, Source
+from app.sources.base import Observation, ParsedRow, ParsedSeries, Source, SourceBatch
 
 DEFAULT_BASE_URL = "https://api.stlouisfed.org/fred"
 MAX_PAGE_LIMIT = 100_000
 VINTAGE_DATES_PAGE_LIMIT = 10_000
-# Stay well below FRED's 2,000-date JSON ceiling and avoid oversized GET URLs.
-MAX_VINTAGE_DATES_PER_REQUEST = 100
+# Smaller batches limit the size and duration of historical backfill requests.
+MAX_VINTAGE_DATES_PER_REQUEST = 20
 
 
 class FredSource(Source):
     """Reads FRED observations with their original ALFRED vintage dates."""
 
     source_id = "fred"
+    supports_incremental_sync = True
 
     def __init__(
         self,
@@ -47,15 +44,21 @@ class FredSource(Source):
         max_attempts: int = 4,
         retry_wait_seconds: float = 2.0,
         min_request_interval_seconds: float = 0.6,
+        vintage_batch_size: int = MAX_VINTAGE_DATES_PER_REQUEST,
     ) -> None:
         if not api_key:
             raise ValueError("FRED api_key is empty")
         if not 1 <= page_limit <= MAX_PAGE_LIMIT:
             raise ValueError(f"page_limit must be between 1 and {MAX_PAGE_LIMIT}")
+        if not 1 <= vintage_batch_size <= MAX_VINTAGE_DATES_PER_REQUEST:
+            raise ValueError(
+                f"vintage_batch_size must be between 1 and {MAX_VINTAGE_DATES_PER_REQUEST}"
+            )
         self._api_key = api_key
         self._client = client
         self._base_url = base_url.rstrip("/")
         self._page_limit = page_limit
+        self._vintage_batch_size = vintage_batch_size
         self._max_attempts = max_attempts
         self._retry_wait_seconds = retry_wait_seconds
         if min_request_interval_seconds < 0:
@@ -65,19 +68,53 @@ class FredSource(Source):
         self._next_request_at = 0.0
 
     async def fetch(self, source_code: str) -> list[dict[str, Any]]:
-        """Fetch every vintage in bounded batches, preserving original dates."""
-        vintage_dates = await self._fetch_vintage_dates(source_code)
-        if not vintage_dates:
-            raise SourceError(f"FRED returned no vintage dates for {source_code}")
-
+        """Fetch all vintages for callers that explicitly request a complete payload."""
         pages: list[dict[str, Any]] = []
-        for start in range(0, len(vintage_dates), MAX_VINTAGE_DATES_PER_REQUEST):
-            batch = vintage_dates[start : start + MAX_VINTAGE_DATES_PER_REQUEST]
-            pages.extend(await self._fetch_observation_batch(source_code, batch))
+        async for batch in self.iter_batches(source_code):
+            pages.extend(await batch.fetch())
         return pages
 
-    async def _fetch_vintage_dates(self, source_code: str) -> list[str]:
-        """Read and validate the complete ordered vintage-date list."""
+    async def iter_batches(
+        self, source_code: str, cursor: dict[str, Any] | None = None
+    ) -> AsyncIterator[SourceBatch]:
+        """Yield independently fetchable batches after the last committed vintage."""
+        last_vintage_date: date | None = None
+        if cursor and cursor.get("last_vintage_date") is not None:
+            try:
+                last_vintage_date = date.fromisoformat(str(cursor["last_vintage_date"]))
+            except ValueError:
+                raise SourceError(
+                    f"Stored FRED vintage cursor is invalid for {source_code}"
+                ) from None
+
+        vintage_dates = await self._fetch_vintage_dates(
+            source_code,
+            realtime_start=last_vintage_date.isoformat() if last_vintage_date else None,
+        )
+        new_vintage_dates = [
+            value
+            for value in vintage_dates
+            if last_vintage_date is None or date.fromisoformat(value) > last_vintage_date
+        ]
+        if not new_vintage_dates and last_vintage_date is None:
+            raise SourceError(f"FRED returned no vintage dates for {source_code}")
+
+        for start in range(0, len(new_vintage_dates), self._vintage_batch_size):
+            batch_dates = new_vintage_dates[start : start + self._vintage_batch_size]
+
+            async def load(batch: list[str] = batch_dates) -> list[dict[str, Any]]:
+                return await self._fetch_observation_batch(source_code, batch)
+
+            yield SourceBatch(
+                batch_key=f"fred-vintages:{batch_dates[0]}:{batch_dates[-1]}",
+                cursor_after={"last_vintage_date": batch_dates[-1]},
+                fetch=load,
+            )
+
+    async def _fetch_vintage_dates(
+        self, source_code: str, *, realtime_start: str | None = None
+    ) -> list[str]:
+        """Read and validate vintage dates, optionally from an inclusive lower boundary."""
         vintage_dates: list[str] = []
         expected: int | None = None
         offset = 0
@@ -90,6 +127,8 @@ class FredSource(Source):
                 "limit": str(VINTAGE_DATES_PAGE_LIMIT),
                 "offset": str(offset),
             }
+            if realtime_start is not None:
+                params["realtime_start"] = realtime_start
             page = await self._get_json("series/vintagedates", params, source_code)
             values = page.get("vintage_dates")
             count = page.get("count")
