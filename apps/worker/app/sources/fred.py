@@ -242,8 +242,8 @@ class FredSource(Source):
             ]
             if unexpected_columns or not matching_columns:
                 raise SourceError(
-                    f"FRED vintage matrix row for {source_code} is missing the requested "
-                    "vintage column or contains an unexpected vintage column"
+                    f"FRED vintage matrix row for {source_code} has an invalid vintage column "
+                    "or is missing the requested vintage column"
                 )
             for key, value in row.items():
                 if key not in requested_columns:
