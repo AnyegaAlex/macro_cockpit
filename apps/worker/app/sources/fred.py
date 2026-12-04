@@ -210,14 +210,22 @@ class FredSource(Source):
                         "response_body": page,
                     },
                 )
-            normalized = self._normalize_vintage_matrix(
-                source_code, observations, vintage_dates=vintage_dates
+            sentinel_empty = self._is_known_empty_vintage_sentinel(
+                source_code, observations, count=count, vintage_dates=vintage_dates
+            )
+            normalized = (
+                []
+                if sentinel_empty
+                else self._normalize_vintage_matrix(
+                    source_code, observations, vintage_dates=vintage_dates
+                )
             )
             pages.append(
                 {
                     "observations": normalized,
                     "_fred_count": count,
-                    "_fred_empty_response": count == 0 and not observations,
+                    "_fred_empty_response": ((count == 0 and not observations) or sentinel_empty),
+                    "_fred_sentinel_empty": sentinel_empty,
                 }
             )
             offset += len(observations)
@@ -225,6 +233,34 @@ class FredSource(Source):
                 return pages
             if not observations:
                 raise SourceError(f"FRED returned an empty page for {source_code} before count")
+
+    @staticmethod
+    def _is_known_empty_vintage_sentinel(
+        source_code: str,
+        observations: list[Any],
+        *,
+        count: int,
+        vintage_dates: list[str],
+    ) -> bool:
+        """Recognize the exact placeholder-only response observed from FRED.
+
+        FRED returned one sentinel row for DGS5/DGS10 at vintage 2006-02-03:
+        date 1982-12-31 and the requested vintage column set to ".". Keep this
+        exception deliberately narrow; all other response shapes go through
+        normal matrix validation.
+        """
+        if source_code not in {"DGS5", "DGS10"} or count != 1:
+            return False
+        if vintage_dates != ["2006-02-03"] or len(observations) != 1:
+            return False
+        vintage_column = f"{source_code}_20060203"
+        return bool(
+            observations[0]
+            == {
+                "date": "1982-12-31",
+                vintage_column: ".",
+            }
+        )
 
     @staticmethod
     def _normalize_vintage_matrix(
@@ -382,8 +418,11 @@ class FredSource(Source):
                 rows.append(ParsedRow(obs_date=obs_date, vintage_date=vintage_date, value=value))
         valid_empty_response = bool(payload) and all(
             page.get("_fred_empty_response") is True
-            and page.get("_fred_count") == 0
             and not page.get("observations")
+            and (
+                (page.get("_fred_count") == 0 and page.get("_fred_sentinel_empty") is not True)
+                or (page.get("_fred_count") == 1 and page.get("_fred_sentinel_empty") is True)
+            )
             for page in payload
         )
         return ParsedSeries(
