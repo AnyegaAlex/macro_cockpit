@@ -1,128 +1,109 @@
 # Operator runbook
 
-Procedures are written for a person running the system without help. Each has a check that shows it
-worked. Phase 0 procedures only: provision, migrate, ingest, back up and restore, extend.
+This runbook covers provisioning, migrations, ingestion, backup/restore and extending the data set. Use a disposable database for tests and a specifically approved non-production database for controlled ingestion.
 
 ## Environment variables
 
 | Variable | Used by | Notes |
 |---|---|---|
-| `API_DATABASE_URL` | api | Neon pooled URL (host contains `-pooler`), role `api_rw`; read-only. |
-| `WORKER_DATABASE_URL` | worker | Neon pooled URL, role `worker_rw`; ingestion and archive writes. |
-| `DATABASE_URL` | worker CLI, legacy fallback | Prefer `WORKER_DATABASE_URL`; do not use the worker role for the API. |
-| `DATABASE_URL_DIRECT` | alembic, backup scripts, roles.sql | Neon direct URL, owner role. Alembic refuses a pooled host. |
-| `TEST_DATABASE_URL` | pytest | Database name must contain "test". Wiped by tests. |
-| `FRED_API_KEY` | worker | Never logged. |
-| `SENTRY_DSN` | api, worker | Required when `ENVIRONMENT=production`. |
-| `ENVIRONMENT` | api, worker | `development`, `test`, or `production`. |
-| `SERIES_REGISTRY_PATH` | worker | Set in the Docker image. |
-| `NEON_STORAGE_LIMIT_BYTES` | worker | Default 536870912. |
-| `R2_BUCKET`, `R2_ENDPOINT`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | scripts/ops | R2 S3 credentials. |
-| `AGE_RECIPIENT`, `AGE_IDENTITY_FILE` | scripts/ops | Public key for backups, private key file for restores. |
-| `RESTORE_DATABASE_URL`, `RESTORE_CONFIRM_DESTROY` | restore-drill.sh | Scratch database that is wiped. |
+| `API_DATABASE_URL` | API | Pooled URL, role `api_rw`; read-only. |
+| `WORKER_DATABASE_URL` | Worker | Pooled URL, role `worker_rw`; ingestion and archive writes. |
+| `DATABASE_URL` | Worker compatibility fallback | Prefer `WORKER_DATABASE_URL`; do not use the worker role for the API. |
+| `DATABASE_URL_DIRECT` | Alembic, backup scripts, role administration | Direct owner URL. Migrations must not use a pooled host. |
+| `TEST_DATABASE_URL` | pytest | Disposable database; its name must contain `test` because fixtures reset its schema. |
+| `FRED_API_KEY` | Worker | Required for FRED ingestion; never logged. |
+| `IMF_SDMX_SUBSCRIPTION_KEY` | Worker | Required only when IMF access has been approved and IMF is enabled. |
+| `ENABLE_IMF` | Worker | IMF remains disabled unless explicitly set to true. |
+| `SENTRY_DSN`, `ENVIRONMENT` | API, worker | Error monitoring configuration. |
+| `SERIES_REGISTRY_PATH` | Worker | Optional registry path override. |
+| `NEON_STORAGE_LIMIT_BYTES` | Worker | Storage warning/error threshold. |
+| `R2_BUCKET`, `R2_ENDPOINT`, AWS credentials | Backup scripts | R2-compatible object storage credentials. |
+| `AGE_RECIPIENT`, `AGE_IDENTITY_FILE` | Backup/restore | Public backup recipient and private restore identity file. |
 
-## 1. Provision the database and runtime roles
+## 1. Provision database and runtime roles
 
-1. Create a Neon project on PostgreSQL 16 in a region close to the compute host. Dump and restore
-   need the same major version, and the scripts fail if the client and server majors differ.
-2. Copy the direct connection string to `DATABASE_URL_DIRECT` and the pooled one for later.
-3. Migrate (procedure 2).
-4. Create the roles, choosing two long random passwords:
+Provision PostgreSQL and create a dedicated database for the research environment. Use the database provider's direct connection string for administrative work and pooled endpoints for runtime services.
 
-   ```bash
-   psql "$DATABASE_URL_DIRECT" -v ON_ERROR_STOP=1 \
-     -v api_password="$API_PW" -v worker_password="$WORKER_PW" -f infra/sql/roles.sql
-   ```
+Apply migrations, then create or refresh runtime roles:
 
-5. Build two runtime URLs from the pooled host: `WORKER_DATABASE_URL=postgresql://worker_rw:$WORKER_PW@<pooled-host>/<db>?sslmode=require`
-   and `API_DATABASE_URL=postgresql://api_rw:$API_PW@<pooled-host>/<db>?sslmode=require`.
-   Store them in the respective service secret managers, never in git.
-6. Re-run `roles.sql` after any migration that adds a table.
+```bash
+export DATABASE_URL_DIRECT='postgresql://...direct-endpoint...'
+alembic -c infra/migrations/alembic.ini upgrade head
 
-Check: `psql "<api_rw url>" -c "SELECT count(*) FROM series"` succeeds and
-`psql "<api_rw url>" -c "DELETE FROM series"` fails with "permission denied".
+psql "$DATABASE_URL_DIRECT" -v ON_ERROR_STOP=1 \
+  -v api_password="$API_PW" -v worker_password="$WORKER_PW" \
+  -f infra/sql/roles.sql
+```
+
+Build pooled URLs for `worker_rw` and `api_rw`, store them in their respective secret managers, and never commit them.
+
+Check that the API role can read the registry but cannot write:
+
+```bash
+psql "$API_DATABASE_URL" -c "SELECT count(*) FROM series"
+psql "$API_DATABASE_URL" -c "BEGIN; DELETE FROM series; ROLLBACK;"
+```
+
+The second command should fail with a permission error. Do not run destructive checks against a database containing valuable data.
 
 ## 2. Apply migrations
 
-Local or one off:
+Apply the current migration head with the direct database URL:
 
 ```bash
-pip install -e "packages/mc-runtime[testing]"
 DATABASE_URL_DIRECT=... alembic -c infra/migrations/alembic.ini upgrade head
+alembic -c infra/migrations/alembic.ini current
 ```
 
-CI: run the `migrate` workflow (manual, needs approval on the `production` environment).
+The current migration sequence is 0001 through 0006. The current head is `0006_ingestion_checkpoints`. Never infer the head from an older runbook example.
 
-Roll back one step: `alembic -c infra/migrations/alembic.ini downgrade -1`. Downgrading 0002 drops the
-`observation` table and all its data. Take a backup first (procedure 4).
-
-Check: `alembic -c infra/migrations/alembic.ini current` prints `0002 (head)`.
+Downgrading migrations can destroy data. In particular, migration 0002 changes the observation table and can drop stored observations when rolled back. Take and verify a backup before any downgrade.
 
 ## 3. Run and re-run ingestion
 
-Manual run:
+Run worker commands from `apps/worker` with `WORKER_DATABASE_URL` and the required provider credentials configured:
 
 ```bash
 cd apps/worker
-WORKER_DATABASE_URL=<worker_rw url> FRED_API_KEY=... python -m app.main sync-fred
-python -m app.main sync-fred --series DGS10 --series fred.PAYEMS   # subset
+python -m app.main sync-fred
+python -m app.main sync-fred --series DGS5 --series DGS10
+python -m app.main sync-fred --series DFF
+python -m app.main sync-all --source yahoo
 ```
 
-The command exits non-zero if any series failed. Runs are idempotent: re-running inserts only new
-vintages.
+`sync-fred` selects all active FRED series by default. `--series` can be repeated to select a controlled subset. `sync-all` accepts repeated `--source` values to select providers.
 
-Automated research runs use `.github/workflows/ingest-and-publish.yml` on GitHub Actions.
-The workflow builds the static research site daily at 07:15 Africa/Nairobi, including weekends,
-when `ENABLE_SCHEDULED_RESEARCH_RUNS=true` in the `research` environment.
+Use a controlled, explicitly approved non-production database for provider validation. A successful local test does not authorize a production ingestion run. Never reset cursors or delete observations to recover from a failed run. Inspect the failed batch/run, correct the cause and retry through the normal pipeline.
 
-Provider ingestion is a separate opt-in. Set `ENABLE_SCHEDULED_INGESTION=true` only when scheduled
-provider fetching is approved. It defaults to disabled, so the daily build reads the existing
-research database without automatically contacting providers. Manual workflow dispatch retains the
-`run_ingestion` and `ingestion_source` inputs. Raw-series export requires both
-`PUBLISH_RAW_SERIES=true` and `RAW_SERIES_PUBLICATION_APPROVED=true`; leave the approval gate unset
-until redistribution rights have been reviewed. Scheduled Pages publication has an additional
-opt-in gate, `ENABLE_SCHEDULED_PAGES_PUBLICATION=true`, and also requires the non-commercial
-showcase and Pages approval variables. Leave that gate unset until public output and publication
-approvals have been reviewed. Manual publication still requires an explicit `publish=true` dispatch
-input and the existing approval variables.
+The FRED adapter has series-specific execution paths. See [FRED / ALFRED source notes](../sources/fred.md) before changing batch scopes or interpreting batch counts.
 
-Check the last runs:
+## 4. Inspect ingestion state
+
+Inspect recent runs and their per-provider/series details:
 
 ```sql
-SELECT run_id, status, started_at, rows_fetched, rows_inserted, rows_skipped_missing, error
-FROM ingestion_run ORDER BY run_id DESC LIMIT 5;
+SELECT run_id, source_id, status, started_at, finished_at,
+       rows_fetched, rows_inserted, rows_skipped_missing,
+       rows_skipped_future, error, detail
+FROM ingestion_run
+ORDER BY run_id DESC
+LIMIT 10;
 ```
 
-If a series failed, `ingestion_run.detail` holds per series results.
+Inspect batches and checkpoints using the current schema before attempting recovery. A failed parent batch must not be manually marked successful. Confirm observation rows, batch status and cursor state together.
 
-| Error text | Meaning | Action |
-|---|---|---|
-| `SourceError ... HTTP 400` | Wrong FRED series code | Fix `source_code` in `series.json`. |
-| `SourceError ... HTTP 429` or 5xx after retries | FRED unavailable | Re-run later. |
-| `DataValidationError` | Response violates a storage rule | Read the message, inspect the payload with `scripts/dev/record_fred_fixtures.py`. |
-| `VintageConflictError` | FRED reports a different value for a stored vintage | Do not delete rows. Record the series and date in an incident note and decide whether to keep the stored value. |
-| `FRED_API_KEY is not set` | Missing secret | Set the secret and re-run. |
+## 5. Back up and restore
 
-## 4. Back up and restore
+Use an R2-compatible bucket and an age key pair. Keep the private identity file in a password manager; only the public recipient key belongs in server configuration.
 
-Prerequisites: an R2 bucket, an R2 API token with object read and write, an age key pair
-(`age-keygen -o age-identity.txt`). Keep `age-identity.txt` in a password manager. Only the public key
-(`age1...`) goes to servers as `AGE_RECIPIENT`.
-
-R2 lifecycle rules (dashboard): expire `backups/nightly/` after 30 days, `backups/weekly/` after 365
-days, keep `backups/monthly/`.
-
-Backup (also scheduled by `.github/workflows/backup.yml`):
+The backup script requires `pg_dump`, `psql`, `age` and AWS CLI compatibility:
 
 ```bash
 DATABASE_URL_DIRECT=... AGE_RECIPIENT=age1... R2_BUCKET=... R2_ENDPOINT=... \
 AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... scripts/ops/backup.sh nightly
 ```
 
-Requires `pg_dump` 16, `psql`, `age`, and the AWS CLI. Each backup uploads `<stamp>.dump.age` and
-`<stamp>.manifest.json`. The manifest holds a digest of all observation rows written by finished runs.
-
-Restore drill (monthly): restore the newest backup into a scratch database and compare the digest.
+The restore drill restores into a dedicated scratch database and destroys its existing contents first:
 
 ```bash
 RESTORE_DATABASE_URL=<scratch direct url> RESTORE_CONFIRM_DESTROY=yes \
@@ -130,46 +111,21 @@ AGE_IDENTITY_FILE=./age-identity.txt R2_BUCKET=... R2_ENDPOINT=... \
 AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... scripts/ops/restore-drill.sh nightly
 ```
 
-The scratch database is wiped first. Use a dedicated Neon branch. A pass prints `restore drill PASSED`.
-Any other outcome exits non-zero.
+Use a dedicated Neon branch or disposable database. A successful drill prints `restore drill PASSED`. Do not use a production database as the restore target.
 
-The `restore-drill` workflow automates this and needs the age private key as the secret `AGE_IDENTITY`.
-That keeps the key on GitHub. Delete the schedule and run the drill by hand if that is not acceptable.
+## 6. Extend the data set
 
-Real restore after data loss: create a new Neon branch or project, run `restore-drill.sh` logic against
-it (steps: download, decrypt, `pg_restore --no-owner`), then run `roles.sql`, then repoint the
-runtime URLs. Neon point in time restore (7 days on the free tier) is the faster first option.
+To add a FRED series:
 
-## 5. Extend the data set
+1. Add the series to `packages/series-registry/series.json` with the correct source code, unit, frequency and vintage method.
+2. Run a controlled `sync-fred --series <CODE>` against a non-production database.
+3. Verify counts, vintage attribution, missing values and cursor state.
+4. Add fixtures/tests where the provider response shape or edge cases are new.
 
-Add a FRED series:
+To add another provider, implement the source contract in `apps/worker/app/sources/`, register the source and series, add fixture-based tests, and document its vintage and availability semantics under `docs/sources/`.
 
-1. Add an entry to `packages/series-registry/series.json`. `series_id` is `fred.<CODE>`.
-2. Run `python -m app.main sync-fred --series <CODE>` (the run syncs the registry first).
-3. Check `GET /v1/series/fred.<CODE>/observations`.
+Before adding observation dates beyond the existing partition range, create the required observation-date partition through the reviewed migration/administrative procedure.
 
-Add an observation partition (needed before data dated 2036 appears; do this in 2034):
+## Not a production approval
 
-```sql
-SELECT create_observation_partition(2036);
-```
-
-Add a new source: add a file in `apps/worker/app/sources/` implementing `Source`
-(`fetch`, `parse`, `validate`, `to_observations`), add the source and its series to `series.json`,
-add a fixture based test, and write `docs/sources/<source>.md`.
-
-## Free tier limits
-
-| Resource | Limit | Check |
-|---|---|---|
-| Neon storage | 0.5 GB | `python -m app.main cost-check` logs a warning at 80 percent and an error at 100 percent |
-| Neon compute | 192 hours per month | Neon console only. Not read by any script in Phase 0. |
-| Upstash, Resend, R2 | see `docs/architecture` roadmap | Not used yet. |
-
-## Not configured in Phase 0
-
-- Better Stack log drain and uptime monitor. Point the monitor at `GET /health` (does not touch the
-  database). Do not use `/health/ready` for a 3 minute monitor because it wakes Neon each time.
-- Sentry projects. Create one per service and set `SENTRY_DSN`. The shared runtime explicitly disables user identity, request/response bodies, GraphQL and AI payloads, database query data, and queue payloads; it retains denylist scrubbing for stack-frame variables, headers, cookies, and URL query parameters. Keep the `data_collection` settings in `mc_runtime.sentry` aligned with the reviewed PII policy.
-- API deployment is separate from the scheduled research build and remains undecided.
-- Authentication. The API is unauthenticated until Phase 6 and serves public series only.
+This runbook describes operational procedures. It does not authorize provider access, production ingestion, raw-data redistribution or public deployment. Confirm provider terms, target database identity, least-privilege credentials and publication rights separately before each controlled production action.

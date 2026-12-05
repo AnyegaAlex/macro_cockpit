@@ -1,87 +1,132 @@
-# Macro cockpit
+# Macro Cockpit
 
-Vintage-correct macro data store, ingestion worker, and read API. Every value is stored with its
-observation date and the vintage date on which it became known, so any read can be answered as of a
-past date.
+Macro Cockpit is a point-in-time macro data and research platform. It combines a vintage-aware PostgreSQL observation store, provider ingestion workers, a read API, and a static research publisher.
 
-Status: vintage-aware ingestion foundation, six-provider registry, macro research engine
-compatibility, and database-backed static research publishing are implemented on
-`consolidation/tickmacros-research-engine`. Local integration, lint, and strict type checks are
-run on the branch, and GitHub Actions pull-request validation runs on each update. The scheduled
-research workflow remains inactive until its protected `research` environment, pinned non-production
-database endpoint, and restricted credentials are configured and verified. No production schedule
-or public Pages deployment is enabled. See
-`docs/runbook/static-site-and-actions.md`, `docs/architecture/vintage-semantics.md`, and
-`docs/architecture/data-model.md`.
+The core data distinction is between **observation date** (the period a value describes) and **vintage date** (when that value became available to the system). This allows historical queries to exclude information that was not yet known at the requested date. The strength of that historical claim depends on the provider's vintage semantics; see [Vintage and availability semantics](docs/architecture/vintage-semantics.md).
 
-## Layout
+## Project status
 
-| Path | Purpose |
+The canonical implementation is on `main`. The current repository contains:
+
+- A canonical PostgreSQL schema with immutable observation rows, ingestion checkpoints and run/batch tracking.
+- Six configured provider integrations: FRED/ALFRED, Yahoo Finance, BIS, IMF, CFTC and OECD. IMF remains explicitly gated by provider approval and credentials.
+- A FRED/ALFRED adapter that preserves provider vintage dates, uses bounded vintage batches, and supports controlled DGS5/DGS10 and DFF ingestion scopes.
+- A migrated macro research engine and a static, read-only research site built from the canonical observation store.
+- GitHub Actions workflows for CI, controlled research builds, backups and operational checks.
+
+**Production validation is incremental.** DGS5 and DGS10 have completed a controlled production ingestion and independent database verification. The DFF initial-vintage partitioning implementation is merged and CI-validated; its controlled production run and post-run database verification are still pending. Do not interpret this status as approval to run every provider together.
+
+The scheduled research workflow is gated by the `ENABLE_SCHEDULED_RESEARCH_RUNS` repository variable. When enabled, the scheduled path runs `sync-all`, builds the site and follows the workflow's Pages deployment condition. Keep it disabled until the non-production database target, provider permissions, data quality and publication rights have been reviewed. Manual ingestion and publication are separate explicit workflow inputs.
+
+## Architecture
+
+| Path | Responsibility |
 |---|---|
-| `apps/api` | FastAPI read API. `GET /v1/series/{id}/observations?as_of=` |
-| `apps/worker` | Ingestion CLI. `sync-fred`, `sync-all`, `build-site`, `cost-check` |
-| `apps/worker/app/publish` | Vintage-filtered report generation, exports and durable HTML archive |
-| `packages/mc-runtime` | Shared Python runtime: engine, JSON logging, Sentry, test helpers |
-| `packages/series-registry` | `series.json`, the manifest of tracked series |
-| `packages/macro-engine` | Migrated macro calculations and legacy dashboard compatibility package |
-| `infra/migrations` | Alembic migrations |
-| `infra/sql` | `roles.sql`, runtime database roles and grants |
-| `scripts/ops` | `backup.sh`, `restore-drill.sh` |
-| `scripts/dev` | `record_fred_fixtures.py` |
-| `site` | Static Macro Cockpit frontend (generated data and reports are ignored build outputs) |
-| `docs` | Runbook, architecture, source notes and migration records |
+| `apps/worker` | Ingestion CLI, provider adapters, validation, persistence and static-site build |
+| `apps/api` | FastAPI read API for canonical series observations |
+| `packages/mc-runtime` | Shared database, logging, Sentry and test utilities |
+| `packages/series-registry` | Canonical source and series manifest |
+| `packages/macro-engine` | Migrated macro calculations and legacy dashboard compatibility |
+| `infra/migrations` | Alembic schema migrations |
+| `infra/sql` | Runtime database roles and grants |
+| `scripts/ops` | Backup and restore-drill scripts |
+| `site` | Static HTML, CSS and JavaScript frontend; generated data and reports are build outputs |
+| `docs` | Architecture, source behaviour, migration records and operator runbooks |
+
+### Data flow
+
+1. The series registry defines providers, source codes, units, frequencies and vintage methods.
+2. A worker fetches provider data and validates the response before persistence.
+3. The ingestion pipeline writes observations and updates batch/run/checkpoint state transactionally.
+4. The API reads the canonical store using an explicit `as_of` knowledge date.
+5. The publisher builds static research outputs from the database, not by fetching providers in the browser.
+
+The database observation key is `(series_id, obs_date, vintage_date)`. Existing observation rows are immutable: a revision is represented by a new vintage row, not an update.
+
+## Vintage and availability model
+
+- **Provider-native vintage:** FRED/ALFRED uses the source's vintage date. This is the currently implemented source-native revision history.
+- **First observed:** Yahoo Finance, BIS, IMF, CFTC and OECD currently use the UTC date Macro Cockpit first retrieves a value. This is a system retrieval date, not a verified provider publication or historical revision date.
+- **Research output:** The published composite history is labelled latest-vintage history. It is not, by itself, evidence of a point-in-time backtest. A historical backtest must rebuild calculations for an explicit historical knowledge date.
+
+Read [the full vintage semantics](docs/architecture/vintage-semantics.md) before interpreting historical results.
+
+## Providers and ingestion
+
+The registry currently defines six sources. Provider availability, permissions and data quality are not equivalent:
+
+| Provider | Adapter / status note | Vintage treatment |
+|---|---|---|
+| FRED / ALFRED | Native FRED worker | Provider vintage |
+| Yahoo Finance | Migrated adapter | First observed |
+| BIS | Migrated adapter | First observed |
+| IMF | Migrated adapter; explicit enablement and access approval required | First observed |
+| CFTC | Migrated adapter | First observed |
+| OECD | Migrated adapter | First observed |
+
+FRED-specific retrieval details, including DGS5/DGS10 batching and DFF's exceptional first vintage, are documented in [FRED / ALFRED source notes](docs/sources/fred.md).
 
 ## Local development
 
-Requirements: Python 3.12, PostgreSQL 16.
+Requirements: Python 3.12 and PostgreSQL for local integration tests. Use a disposable database whose name contains `test`; test fixtures reset its schema.
+
+Install the worker and research engine from the repository root:
 
 ```bash
-createdb cockpit_test
-export TEST_DATABASE_URL=postgresql://USER:PASSWORD@localhost:5432/cockpit_test
-
-python -m venv .venv-api && . .venv-api/bin/activate
-pip install -e "packages/mc-runtime[testing]" -e "apps/api[dev]"
-(cd apps/api && pytest)
-pytest packages/mc-runtime/tests
-deactivate
-
-python -m venv .venv-worker && . .venv-worker/bin/activate
-pip install -e "packages/mc-runtime[testing]" -e "packages/macro-engine[test,parquet]" -e "apps/worker[dev]"
-(cd apps/worker && pytest)
+python3.12 -m venv .venv-worker
+. .venv-worker/bin/activate
+pip install -e "packages/mc-runtime[testing]"
+pip install -e "packages/macro-engine[test,parquet]"
+pip install -e "apps/worker[dev]"
 ```
 
-The API reads `API_DATABASE_URL`; the worker reads `WORKER_DATABASE_URL`. Both retain `DATABASE_URL` as a compatibility fallback. Use pooled URLs for runtime traffic and `DATABASE_URL_DIRECT` only for migrations and administrative tasks. The API role is read-only; the worker role has only the ingestion and bounded archive permissions it needs. The api and worker both use a top level package named `app`, so each needs its own virtualenv.
-The test fixtures run `alembic downgrade base` then `upgrade head` on `TEST_DATABASE_URL`.
-That destroys all data in it, so the database name must contain "test".
+Set the worker's `WORKER_DATABASE_URL` (or the documented compatibility fallback `DATABASE_URL`) and any required provider credentials in your local environment. Do not commit `.env` files or secrets.
 
-Run the services against a migrated database:
+Run worker commands from the worker package directory:
 
 ```bash
-export DATABASE_URL_DIRECT=postgresql://OWNER:PASSWORD@HOST/cockpit_research?sslmode=require
-alembic -c infra/migrations/alembic.ini upgrade head
-
-# Runtime URLs must use the pooled endpoint and their dedicated least-privilege roles.
-export API_DATABASE_URL=postgresql://api_rw:PASSWORD@HOST-pooler/cockpit_research?sslmode=require
-export WORKER_DATABASE_URL=postgresql://worker_rw:PASSWORD@HOST-pooler/cockpit_research?sslmode=require
-export DATABASE_URL=$WORKER_DATABASE_URL FRED_API_KEY=...
-(cd apps/worker && python -m app.main sync-fred)
-(cd apps/api && API_DATABASE_URL="$API_DATABASE_URL" uvicorn app.main:create_app --factory --port 8080)
+cd apps/worker
+python -m app.main --help
+python -m app.main sync-fred --series DGS5 --series DGS10
+python -m app.main sync-fred --series DFF
+python -m app.main sync-all --source yahoo
+python -m app.main build-site
+python -m app.main cost-check
 ```
 
-## Macro research and static site
+The examples above perform real provider/database operations when configured. Use a disposable or explicitly approved non-production database for tests. Do not run ingestion against production as a development check.
 
-The former TickMacros dashboard is retained in `packages/macro-engine`. The worker now adapts the migrated Yahoo Finance, BIS, IMF, CFTC and OECD providers to the canonical ingestion contract. FRED/ALFRED remains on its native-vintage adapter. See `docs/migration/tickmacros-consolidation.md` for provenance and preserved-history details.
+For the API, install its dependencies separately and run it from `apps/api`; both API and worker use a top-level Python package named `app`, so keep their virtual environments and working directories separate.
 
-`python -m app.main sync-all` ingests configured providers. `python -m app.main build-site` builds the static frontend and research exports from the vintage-filtered PostgreSQL store. Each generated timestamped HTML report and matching macro-state JSON snapshot is persisted in `research_snapshot`. The latest 500 HTML reports and JSON downloads are reconstructed into `site/reports/` and `site/data/snapshots/`.
+## GitHub Actions
 
-The website is a read-only research display. The derived composite history is explicitly labelled as latest-vintage history, not a point-in-time backtest. Raw provider-level CSV/JSON exports are disabled by default. See `docs/architecture/vintage-semantics.md` for the difference between provider-native vintages and first-observed system dates.
+The primary research workflow is [`.github/workflows/ingest-and-publish.yml`](.github/workflows/ingest-and-publish.yml).
 
-The GitHub Actions workflow runs the personal research build daily, ingests the configured providers, and publishes the generated static dashboard to GitHub Pages after a successful build. It uses only the dedicated `_research` or `_staging` database with the restricted `worker_rw` role through the `research` environment, and does not fall back to the production `DATABASE_URL` secret. Raw provider-level series downloads remain disabled until redistribution rights are reviewed. GitHub Pages must not be used to host a commercial SaaS or online business.
+- Manual dispatch defaults to `run_ingestion=false` and `publish=false`.
+- Manual provider choices include FRED, Yahoo, BIS, CFTC, OECD and all configured providers. FRED has separate `all_fred_series`, `dgs5_dgs10` and `dff` scopes.
+- The scheduled trigger runs daily at 07:15 Africa/Nairobi when `ENABLE_SCHEDULED_RESEARCH_RUNS=true`. In the current workflow, that scheduled path runs `sync-all` before building.
+- A successful manual run publishes only when `publish=true`; scheduled publication follows the scheduled workflow condition.
 
-## Conventions
+The workflow's database guard expects an isolated research database endpoint and the `RESEARCH_DATABASE_URL`, `RESEARCH_DATABASE_HOST` and `RESEARCH_DATABASE_NAME` configuration described in [the Actions runbook](docs/runbook/static-site-and-actions.md).
 
-- Observation rows are never updated or deleted. A revision is a new row with a new `vintage_date`.
-  A database trigger rejects UPDATE and DELETE.
-- Every read of `observation` filters on `vintage_date <= as_of`.
-- Numeric values are serialised as strings in JSON.
-- No em dashes in code, comments, or UI text.
+**Publication warning:** the current workflow's deploy condition is controlled by the manual `publish` input or the scheduled-run gate. Do not assume that documentation-only approval variables enforce a deployment block. Keep publication disabled until provider redistribution rights, the intended audience and hosting terms have been reviewed. GitHub Pages is for a non-commercial project/research showcase, not a commercial SaaS deployment.
+
+## Documentation
+
+- [Data model](docs/architecture/data-model.md)
+- [Vintage and availability semantics](docs/architecture/vintage-semantics.md)
+- [FRED / ALFRED source behaviour](docs/sources/fred.md)
+- [Operator runbook](docs/runbook/README.md)
+- [Static research site and GitHub Actions runbook](docs/runbook/static-site-and-actions.md)
+- [TickMacros consolidation record](docs/migration/tickmacros-consolidation.md)
+- [Macro Engine compatibility package](packages/macro-engine/README.md)
+
+## Operational invariants
+
+- Never update or delete an observation to represent a revision. Insert a new vintage.
+- Every point-in-time read must constrain `vintage_date <= as_of`; research publishers also constrain `obs_date <= as_of`.
+- Preserve provider vintage attribution. Do not substitute retrieval dates for source publication dates.
+- Do not reset ingestion cursors or delete observations to recover from a failed run.
+- Use the dedicated least-privilege API and worker roles. Use direct owner credentials only for administrative operations and migrations.
+- Keep raw provider-level exports disabled until redistribution rights have been reviewed.
+- Never commit API keys, connection strings, database dumps, provider caches or private runtime artifacts.
