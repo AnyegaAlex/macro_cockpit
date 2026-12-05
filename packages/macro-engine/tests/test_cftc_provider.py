@@ -37,7 +37,7 @@ class _Http:
         dataset = url.rsplit("/", 1)[-1].removesuffix(".json")
         rows = self.rows[dataset]
         self.calls.append(params)
-        if "$select" in params:
+        if "$offset" not in params:
             return _Response([{"row_count": str(len(rows))}])
         offset = int(params["$offset"])
         limit = int(params["$limit"])
@@ -138,7 +138,7 @@ def test_short_page_before_expected_count_fails_closed() -> None:
     original_get = http.get
 
     def inconsistent_get(url: str, *, params: dict[str, Any], headers: dict[str, str]) -> _Response:
-        if "$select" in params:
+        if "$offset" not in params:
             http.calls.append(params)
             return _Response([{"row_count": "3"}])
         return original_get(url, params=params, headers=headers)
