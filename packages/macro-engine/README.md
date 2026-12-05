@@ -71,3 +71,33 @@ The previous report archives, Parquet snapshots, cache, and backtest outputs
 were preserved in the local consolidation backup. They are deliberately not
 copied into the public site or committed as raw vendor data before source
 redistribution rights are reviewed.
+
+
+## Point-in-time research contracts
+
+The macro_engine.contracts and macro_engine.data packages define the
+storage-neutral boundary for future research modules:
+
+- ResearchObservation keeps observation date, provider vintage date and
+  evidence-based availability date separate. Unknown availability stays
+  explicitly unknown; it is never inferred from the observation or vintage date.
+- ResearchContext pins the as-of date, sample window, vintage policy,
+  availability policy, dataset manifest and methodology version.
+- ResearchDataset is a selected cross-section with at most one eligible
+  vintage per series and observation date. Missing series remain explicit.
+- ResearchResult carries metrics, diagnostics, limitations and provenance
+  against the exact dataset manifest.
+- ResearchDataSource is a read-only protocol. Database adapters must live
+  outside the pure calculation modules and must not write through this interface.
+- select_as_of_observations is a pure reference selector for adapters and
+  tests. It excludes future observations, future vintages and values whose
+  known availability falls after the requested cutoff. Ambiguous duplicate
+  vintages fail closed.
+
+Availability is date-granular in this first contract version. Intraday event
+studies will need a separately reviewed timestamp and timezone contract before
+they are introduced. FIRST_OBSERVED is not equivalent to a provider-native
+vintage and must remain labelled as such.
+
+These contracts are not yet wired to PostgreSQL, ingestion, provider adapters,
+the publisher or the dashboard. No production data is loaded by this package.
