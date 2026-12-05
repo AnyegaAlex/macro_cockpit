@@ -27,8 +27,10 @@ MAX_PAGE_LIMIT = 100_000
 VINTAGE_DATES_PAGE_LIMIT = 10_000
 # Smaller batches limit the size and duration of historical backfill requests.
 MAX_VINTAGE_DATES_PER_REQUEST = 20
-# These long-running daily series need narrower observation responses.
-SINGLE_VINTAGE_SERIES = frozenset({"DFF", "DGS5", "DGS10"})
+# DFF remains single-vintage pending its independent timeout investigation.
+SINGLE_VINTAGE_SERIES = frozenset({"DFF"})
+# Keep narrow pages for all three long-running daily series.
+SMALL_OBSERVATION_PAGE_SERIES = frozenset({"DFF", "DGS5", "DGS10"})
 SMALL_OBSERVATION_PAGE_LIMIT = 1_000
 logger = logging.getLogger(__name__)
 
@@ -174,7 +176,7 @@ class FredSource(Source):
         offset = 0
         page_limit = (
             min(self._page_limit, SMALL_OBSERVATION_PAGE_LIMIT)
-            if source_code in SINGLE_VINTAGE_SERIES
+            if source_code in SMALL_OBSERVATION_PAGE_SERIES
             else self._page_limit
         )
         while True:
@@ -322,13 +324,14 @@ class FredSource(Source):
         """Recognize the exact placeholder-only response observed from FRED.
 
         FRED returned one sentinel row for DGS5/DGS10 at vintage 2006-02-03:
-        date 1982-12-31 and the requested vintage column set to ".". Keep this
-        exception deliberately narrow; all other response shapes go through
-        normal matrix validation.
+        date 1982-12-31 and that vintage column set to ".". The sentinel can
+        appear inside a multi-vintage request, so match its exact row while
+        allowing other requested vintages in the same batch. All other response
+        shapes go through normal matrix validation.
         """
         if source_code not in {"DGS5", "DGS10"} or count != 1:
             return False
-        if vintage_dates != ["2006-02-03"] or len(observations) != 1:
+        if "2006-02-03" not in vintage_dates or len(observations) != 1:
             return False
         vintage_column = f"{source_code}_20060203"
         return bool(

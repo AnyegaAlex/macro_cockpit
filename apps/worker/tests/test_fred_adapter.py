@@ -97,7 +97,7 @@ async def test_fetch_requests_actual_vintages_and_output_type_three(
 
 
 @pytest.mark.parametrize("series_code", ["DFF", "DGS5", "DGS10"])
-async def test_problem_daily_series_use_single_vintage_and_small_pages(
+async def test_problem_daily_series_keep_small_pages_and_only_dff_is_single_vintage(
     make_client: Factory, series_code: str
 ) -> None:
     requested: list[httpx.Request] = []
@@ -106,21 +106,28 @@ async def test_problem_daily_series_use_single_vintage_and_small_pages(
         if request.url.path.endswith("/series/vintagedates"):
             return httpx.Response(200, json=_vintages_response())
         requested.append(request)
-        vintage = request.url.params["vintage_dates"]
-        return httpx.Response(
-            200,
-            json=_matrix_response(
-                [{"date": "2024-01-01", f"{series_code}_{vintage.replace('-', '')}": "1.25"}]
-            ),
-        )
+        vintage_dates = request.url.params["vintage_dates"].split(",")
+        row = {
+            "date": "2024-01-01",
+            **{
+                f"{series_code}_{value.replace('-', '')}": str(1.25 + VINTAGES.index(value))
+                for value in vintage_dates
+            },
+        }
+        return httpx.Response(200, json=_matrix_response([row]))
 
     source = _source(make_client(handler))
     pages = await source.fetch(series_code)
 
-    assert len(pages) == len(VINTAGES)
-    assert [request.url.params["vintage_dates"] for request in requested] == VINTAGES
+    expected_batches = VINTAGES if series_code == "DFF" else [",".join(VINTAGES)]
+    assert len(pages) == len(expected_batches)
+    assert [request.url.params["vintage_dates"] for request in requested] == expected_batches
     assert all(request.url.params["limit"] == "1000" for request in requested)
     assert all(request.url.params["offset"] == "0" for request in requested)
+
+    parsed = source.parse(series_code, pages)
+    assert [row.vintage_date.isoformat() for row in parsed.rows] == VINTAGES
+    assert [row.value for row in parsed.rows] == [Decimal("1.25"), Decimal("2.25"), Decimal("3.25")]
 
 
 @pytest.mark.parametrize("series_code", ["DGS5", "DGS10"])
@@ -373,7 +380,7 @@ async def test_next_vintage_failure_logs_full_matrix_diagnostics(
             )
         return httpx.Response(200, json=second_response)
 
-    source = _source(make_client(handler))
+    source = _source(make_client(handler), vintage_batch_size=1)
     batches = [batch async for batch in source.iter_batches(series_code)]
     assert len(batches) == 2
     assert await batches[0].fetch() == [
@@ -549,6 +556,130 @@ async def test_fetch_splits_large_vintage_lists_into_bounded_batches(
     assert [len(batch) for batch in observation_batches] == [20] * 100 + [1]
     assert all(len(batch) <= MAX_VINTAGE_DATES_PER_REQUEST for batch in observation_batches)
     assert [value for batch in observation_batches for value in batch] == vintage_dates
+
+
+@pytest.mark.parametrize("series_code", ["DGS5", "DGS10"])
+@pytest.mark.parametrize("batch_size", [5, 10, 20])
+async def test_dgs_vintage_batch_sizes_bound_requests_without_dropping_dates(
+    make_client: Factory, series_code: str, batch_size: int
+) -> None:
+    first = date(2000, 1, 1)
+    vintage_dates = [(first + timedelta(days=i)).isoformat() for i in range(43)]
+    requested_batches: list[list[str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/vintagedates"):
+            return httpx.Response(200, json=_vintages_response(vintage_dates))
+        batch = request.url.params["vintage_dates"].split(",")
+        requested_batches.append(batch)
+        row = {
+            "date": "2024-01-01",
+            **{
+                f"{series_code}_{value.replace('-', '')}": str(vintage_dates.index(value) + 1)
+                for value in batch
+            },
+        }
+        return httpx.Response(
+            200,
+            json=_matrix_response([row], offset=int(request.url.params["offset"])),
+        )
+
+    source = _source(make_client(handler), vintage_batch_size=batch_size)
+    batches = [batch async for batch in source.iter_batches(series_code)]
+    payload = []
+    for batch in batches:
+        payload.extend(await batch.fetch())
+    parsed = source.parse(series_code, payload)
+    source.validate(series_code, parsed, TODAY)
+
+    expected_sizes = [batch_size] * (len(vintage_dates) // batch_size)
+    if len(vintage_dates) % batch_size:
+        expected_sizes.append(len(vintage_dates) % batch_size)
+    assert [len(batch) for batch in requested_batches] == expected_sizes
+    assert [value for batch in requested_batches for value in batch] == vintage_dates
+    assert [batch.cursor_after["last_vintage_date"] for batch in batches] == [
+        batch[-1] for batch in requested_batches
+    ]
+    assert [row.vintage_date.isoformat() for row in parsed.rows] == vintage_dates
+    assert [row.value for row in parsed.rows] == [
+        Decimal(index + 1) for index in range(len(vintage_dates))
+    ]
+    assert len(requested_batches) < len(vintage_dates)
+
+
+@pytest.mark.parametrize("series_code", ["DGS5", "DGS10"])
+async def test_multi_vintage_sparse_pagination_preserves_each_vintage(
+    make_client: Factory, series_code: str
+) -> None:
+    vintage_dates = ["2006-02-07", "2006-02-08"]
+    requested_offsets: list[int] = []
+    reported_count = 11_504
+    returned_rows = 1_001
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/vintagedates"):
+            return httpx.Response(200, json=_vintages_response(vintage_dates))
+        offset = int(request.url.params["offset"])
+        requested_offsets.append(offset)
+        page_size = min(1_000, max(0, returned_rows - offset))
+        observations: list[dict[str, str]] = []
+        for index in range(offset, offset + page_size):
+            row = {"date": (date(1983, 1, 1) + timedelta(days=index)).isoformat()}
+            if index == 0:
+                row[f"{series_code}_20060207"] = "4.5"
+            if index == 1_000:
+                row[f"{series_code}_20060208"] = "4.6"
+            observations.append(row)
+        return httpx.Response(
+            200,
+            json={
+                "count": reported_count,
+                "offset": offset,
+                "limit": 1_000,
+                "observations": observations,
+            },
+        )
+
+    source = _source(make_client(handler), vintage_batch_size=2)
+    payload = await source.fetch(series_code)
+    parsed = source.parse(series_code, payload)
+
+    assert requested_offsets == [0, 1_000, 1_001]
+    assert len(payload) == 2
+    assert [(row.obs_date, row.vintage_date, row.value) for row in parsed.rows] == [
+        (date(1983, 1, 1), date(2006, 2, 7), Decimal("4.5")),
+        (date(1985, 9, 27), date(2006, 2, 8), Decimal("4.6")),
+    ]
+
+
+@pytest.mark.parametrize("series_code", ["DGS5", "DGS10"])
+async def test_known_placeholder_sentinel_is_accepted_inside_multi_vintage_batch(
+    make_client: Factory, series_code: str
+) -> None:
+    vintage_dates = ["2006-02-03", "2006-02-06"]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/vintagedates"):
+            return httpx.Response(200, json=_vintages_response(vintage_dates))
+        return httpx.Response(
+            200,
+            json={
+                "count": 1,
+                "offset": 0,
+                "limit": 1_000,
+                "observations": [{"date": "1982-12-31", f"{series_code}_20060203": "."}],
+            },
+        )
+
+    source = _source(make_client(handler), vintage_batch_size=2)
+    batches = [batch async for batch in source.iter_batches(series_code)]
+    payload = await batches[0].fetch()
+    parsed = source.parse(series_code, payload)
+    source.validate(series_code, parsed, TODAY)
+
+    assert parsed.rows == ()
+    assert parsed.valid_empty_response is True
+    assert payload[0]["_fred_sentinel_empty"] is True
 
 
 async def test_parse_keeps_every_original_vintage(make_client: Factory) -> None:
