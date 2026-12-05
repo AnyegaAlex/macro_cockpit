@@ -170,7 +170,7 @@ async def test_valid_zero_observation_vintage_is_accepted(
 
 
 @pytest.mark.parametrize("series_code", ["DGS5", "DGS10"])
-async def test_observation_row_missing_requested_vintage_column_is_rejected(
+async def test_unrequested_vintage_column_without_requested_column_is_rejected(
     make_client: Factory, series_code: str
 ) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
@@ -182,8 +182,102 @@ async def test_observation_row_missing_requested_vintage_column_is_rejected(
         )
 
     source = _source(make_client(handler))
-    with pytest.raises(SourceError, match="missing the requested vintage column"):
+    with pytest.raises(SourceError, match="invalid vintage column"):
         await source.fetch(series_code)
+
+
+@pytest.mark.parametrize(("series_code", "revised_value"), [("DGS5", "10.09"), ("DGS10", "10.36")])
+async def test_production_sparse_vintage_response_skips_unchanged_rows(
+    make_client: Factory, series_code: str, revised_value: str
+) -> None:
+    """Reproduce the captured 1,000-row page and its sparse output_type=3 cells."""
+    requested_offsets: list[int] = []
+    response_count = 11_504
+    page_limit = 1_000
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/vintagedates"):
+            return httpx.Response(200, json=_vintages_response(["2006-02-07"]))
+
+        offset = int(request.url.params["offset"])
+        requested_offsets.append(offset)
+        page_size = min(page_limit, response_count - offset)
+        if offset == 0:
+            observations = [{"date": "1982-12-31", f"{series_code}_20060207": revised_value}] + [
+                {"date": (date(1983, 1, 3) + timedelta(days=index)).isoformat()}
+                for index in range(page_size - 1)
+            ]
+        else:
+            observations = [
+                {"date": (date(1983, 1, 3) + timedelta(days=offset + index - 1)).isoformat()}
+                for index in range(page_size)
+            ]
+
+        return httpx.Response(
+            200,
+            json={
+                "realtime_start": "2006-02-07",
+                "realtime_end": "2006-02-07",
+                "observation_start": "1600-01-01",
+                "observation_end": "9999-12-31",
+                "units": "lin",
+                "output_type": 3,
+                "file_type": "json",
+                "order_by": "observation_date",
+                "sort_order": "asc",
+                "count": response_count,
+                "offset": offset,
+                "limit": page_limit,
+                "observations": observations,
+            },
+        )
+
+    source = _source(make_client(handler))
+    batches = [batch async for batch in source.iter_batches(series_code)]
+    payload = await batches[0].fetch()
+    parsed = source.parse(series_code, payload)
+    source.validate(series_code, parsed, TODAY)
+
+    assert requested_offsets == list(range(0, response_count, page_limit))
+    assert len(payload) == len(requested_offsets) == 12
+    assert len(payload[0]["observations"]) == 1
+    assert payload[0]["observations"][0] == {
+        "date": "1982-12-31",
+        "realtime_start": "2006-02-07",
+        "value": revised_value,
+    }
+    assert all(not page["observations"] for page in payload[1:])
+    assert len(parsed.rows) == 1
+    assert parsed.rows[0].obs_date == date(1982, 12, 31)
+    assert parsed.rows[0].vintage_date == date(2006, 2, 7)
+    assert parsed.rows[0].value == Decimal(revised_value)
+    assert parsed.rows_fetched == 1
+    assert parsed.rows_skipped_missing == 0
+
+
+@pytest.mark.parametrize("series_code", ["DGS5", "DGS10"])
+async def test_vintage_with_only_unchanged_rows_is_not_valid_empty_batch(
+    make_client: Factory, series_code: str
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/vintagedates"):
+            return httpx.Response(200, json=_vintages_response(["2006-02-07"]))
+        return httpx.Response(
+            200,
+            json=_matrix_response(
+                [{"date": "1983-01-03"}, {"date": "1983-01-04"}],
+            ),
+        )
+
+    source = _source(make_client(handler))
+    batches = [batch async for batch in source.iter_batches(series_code)]
+    parsed = source.parse(series_code, await batches[0].fetch())
+
+    assert parsed.rows == ()
+    assert parsed.rows_fetched == 0
+    assert parsed.valid_empty_response is False
+    with pytest.raises(DataValidationError, match="no usable observations"):
+        source.validate(series_code, parsed, TODAY)
 
 
 @pytest.mark.parametrize("series_code", ["DGS5", "DGS10"])
@@ -293,10 +387,7 @@ async def test_next_vintage_failure_logs_full_matrix_diagnostics(
     assert diagnostic.offending_rows == [
         {
             "row_index": 0,
-            "reasons": [
-                "missing requested vintage column",
-                "unexpected vintage column",
-            ],
+            "reasons": ["unexpected vintage column"],
             "row": second_row,
         }
     ]
@@ -586,6 +677,14 @@ async def test_numeric_series_ids_use_xml_safe_vintage_column_prefix(
         vintage_dates=["2024-02-02"],
     )
     assert rows == [{"date": "2024-01-01", "realtime_start": "2024-02-02", "value": "1.25"}]
+
+
+async def test_invalid_date_only_matrix_row_is_rejected(make_client: Factory) -> None:
+    source = _source(make_client(lambda r: httpx.Response(200, json={})))
+    with pytest.raises(SourceError, match="invalid observation date"):
+        source._normalize_vintage_matrix(
+            "DGS10", [{"date": "not-a-date"}], vintage_dates=["2006-02-07"]
+        )
 
 
 async def test_invalid_vintage_column_is_rejected(make_client: Factory) -> None:

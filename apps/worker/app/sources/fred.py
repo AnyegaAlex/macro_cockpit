@@ -243,7 +243,6 @@ class FredSource(Source):
                             if not isinstance(row, dict) or not isinstance(row.get("date"), str):
                                 reasons.append("malformed row or missing observation date")
                             else:
-                                matching_columns = [key for key in row if key in requested_columns]
                                 unexpected_columns = [
                                     key
                                     for key in row
@@ -251,8 +250,6 @@ class FredSource(Source):
                                     and key.startswith(prefix)
                                     and key not in requested_columns
                                 ]
-                                if not matching_columns:
-                                    reasons.append("missing requested vintage column")
                                 if unexpected_columns:
                                     reasons.append("unexpected vintage column")
                             if reasons:
@@ -332,15 +329,24 @@ class FredSource(Source):
             if not isinstance(row, dict) or not isinstance(row.get("date"), str):
                 raise SourceError(f"FRED returned a malformed vintage matrix row for {source_code}")
             observation_date = row["date"]
-            matching_columns = [key for key in row if key in requested_columns]
+            try:
+                date.fromisoformat(observation_date)
+            except ValueError:
+                raise SourceError(
+                    f"FRED returned an invalid observation date for {source_code}"
+                ) from None
+
             unexpected_columns = [
                 key for key in row if key.startswith(prefix) and key not in requested_columns
             ]
-            if unexpected_columns or not matching_columns:
+            if unexpected_columns:
                 raise SourceError(
-                    f"FRED vintage matrix row for {source_code} has an invalid vintage column "
-                    "or is missing the requested vintage column"
+                    f"FRED vintage matrix row for {source_code} has an invalid vintage column"
                 )
+
+            # output_type=3 includes observation dates whose values were not
+            # revised on this vintage, but omits the vintage column for those
+            # rows. They are valid matrix rows and contribute no observation.
             for key, value in row.items():
                 if key not in requested_columns:
                     continue
@@ -349,10 +355,9 @@ class FredSource(Source):
                     raise SourceError(f"FRED returned an invalid vintage column for {source_code}")
                 try:
                     vintage_date = datetime.strptime(vintage_token, "%Y%m%d").date()
-                    date.fromisoformat(observation_date)
                 except ValueError:
                     raise SourceError(
-                        f"FRED returned an invalid observation or vintage date for {source_code}"
+                        f"FRED returned an invalid vintage date for {source_code}"
                     ) from None
                 normalized.append(
                     {
