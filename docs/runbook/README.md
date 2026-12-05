@@ -41,7 +41,7 @@ Check that the API role can read the registry but cannot write:
 
 ```bash
 psql "$API_DATABASE_URL" -c "SELECT count(*) FROM series"
-psql "$API_DATABASE_URL" -c "DELETE FROM series"
+psql "$API_DATABASE_URL" -c "BEGIN; DELETE FROM series; ROLLBACK;"
 ```
 
 The second command should fail with a permission error. Do not run destructive checks against a database containing valuable data.
