@@ -213,13 +213,68 @@ class FredSource(Source):
             sentinel_empty = self._is_known_empty_vintage_sentinel(
                 source_code, observations, count=count, vintage_dates=vintage_dates
             )
-            normalized = (
-                []
-                if sentinel_empty
-                else self._normalize_vintage_matrix(
-                    source_code, observations, vintage_dates=vintage_dates
-                )
-            )
+            if sentinel_empty:
+                normalized = []
+            else:
+                try:
+                    normalized = self._normalize_vintage_matrix(
+                        source_code, observations, vintage_dates=vintage_dates
+                    )
+                except SourceError as exc:
+                    if source_code in {"DGS5", "DGS10"}:
+                        prefix = (
+                            f"_{source_code}_" if source_code[:1].isdigit() else f"{source_code}_"
+                        )
+                        requested_columns = {
+                            f"{prefix}{value.replace('-', '')}" for value in vintage_dates
+                        }
+                        observed_columns = sorted(
+                            {
+                                key
+                                for row in observations
+                                if isinstance(row, dict)
+                                for key in row
+                                if isinstance(key, str) and key.startswith(prefix)
+                            }
+                        )
+                        offending_rows: list[dict[str, Any]] = []
+                        for row_index, row in enumerate(observations):
+                            reasons: list[str] = []
+                            if not isinstance(row, dict) or not isinstance(row.get("date"), str):
+                                reasons.append("malformed row or missing observation date")
+                            else:
+                                matching_columns = [key for key in row if key in requested_columns]
+                                unexpected_columns = [
+                                    key
+                                    for key in row
+                                    if isinstance(key, str)
+                                    and key.startswith(prefix)
+                                    and key not in requested_columns
+                                ]
+                                if not matching_columns:
+                                    reasons.append("missing requested vintage column")
+                                if unexpected_columns:
+                                    reasons.append("unexpected vintage column")
+                            if reasons:
+                                offending_rows.append(
+                                    {"row_index": row_index, "reasons": reasons, "row": row}
+                                )
+                        logger.error(
+                            "FRED vintage matrix normalization failed",
+                            extra={
+                                "series_id": source_code,
+                                "vintage_dates": vintage_dates,
+                                "request_offset": offset,
+                                "request_limit": page_limit,
+                                "response_count": count,
+                                "requested_vintage_columns": sorted(requested_columns),
+                                "observed_vintage_columns": observed_columns,
+                                "offending_rows": offending_rows,
+                                "response_body": page,
+                                "normalization_error": str(exc),
+                            },
+                        )
+                    raise
             pages.append(
                 {
                     "observations": normalized,

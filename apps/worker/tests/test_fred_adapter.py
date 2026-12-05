@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from datetime import date, timedelta
 from decimal import Decimal
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -226,6 +228,79 @@ async def test_production_placeholder_sentinel_is_accepted_as_empty_vintage(
     assert parsed.rows_fetched == 0
     assert parsed.rows_skipped_missing == 0
     assert parsed.valid_empty_response is True
+
+
+@pytest.mark.parametrize("series_code", ["DGS5", "DGS10"])
+async def test_next_vintage_failure_logs_full_matrix_diagnostics(
+    make_client: Factory, series_code: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Keep the known sentinel batch separate from a malformed following vintage."""
+    second_row = {"date": "1982-12-31", f"{series_code}_20060203": "."}
+    second_response = {
+        "count": 1,
+        "offset": 0,
+        "limit": 1000,
+        "observations": [second_row],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/vintagedates"):
+            return httpx.Response(200, json=_vintages_response(["2006-02-03", "2006-02-06"]))
+        vintage = request.url.params["vintage_dates"]
+        if vintage == "2006-02-03":
+            return httpx.Response(
+                200,
+                json={
+                    "count": 1,
+                    "offset": 0,
+                    "limit": 1000,
+                    "observations": [{"date": "1982-12-31", f"{series_code}_20060203": "."}],
+                },
+            )
+        return httpx.Response(200, json=second_response)
+
+    source = _source(make_client(handler))
+    batches = [batch async for batch in source.iter_batches(series_code)]
+    assert len(batches) == 2
+    assert await batches[0].fetch() == [
+        {
+            "observations": [],
+            "_fred_count": 1,
+            "_fred_empty_response": True,
+            "_fred_sentinel_empty": True,
+        }
+    ]
+
+    with caplog.at_level(logging.ERROR, logger="app.sources.fred"):
+        with pytest.raises(SourceError, match="invalid vintage column"):
+            await batches[1].fetch()
+
+    diagnostic = cast(
+        Any,
+        next(
+            record
+            for record in caplog.records
+            if record.message == "FRED vintage matrix normalization failed"
+        ),
+    )
+    assert diagnostic.series_id == series_code
+    assert diagnostic.vintage_dates == ["2006-02-06"]
+    assert diagnostic.request_offset == 0
+    assert diagnostic.request_limit == 1000
+    assert diagnostic.response_count == 1
+    assert diagnostic.requested_vintage_columns == [f"{series_code}_20060206"]
+    assert diagnostic.observed_vintage_columns == [f"{series_code}_20060203"]
+    assert diagnostic.offending_rows == [
+        {
+            "row_index": 0,
+            "reasons": [
+                "missing requested vintage column",
+                "unexpected vintage column",
+            ],
+            "row": second_row,
+        }
+    ]
+    assert diagnostic.response_body == second_response
 
 
 @pytest.mark.parametrize("series_code", ["DGS5", "DGS10"])
