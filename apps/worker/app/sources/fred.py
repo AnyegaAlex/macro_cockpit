@@ -32,6 +32,12 @@ SINGLE_VINTAGE_SERIES = frozenset({"DFF"})
 # Keep narrow pages for all three long-running daily series.
 SMALL_OBSERVATION_PAGE_SERIES = frozenset({"DFF", "DGS5", "DGS10"})
 SMALL_OBSERVATION_PAGE_LIMIT = 1_000
+# FRED's first DFF vintage is an unusually large historical snapshot. Its
+# observation-date partitions are fetched as one parent batch and committed
+# together by the existing ingestion transaction.
+DFF_INITIAL_VINTAGE_DATE = "2005-06-28"
+DFF_INITIAL_OBSERVATION_START = date(1954, 7, 1)
+DFF_INITIAL_OBSERVATION_END = date(2005, 6, 28)
 logger = logging.getLogger(__name__)
 
 
@@ -171,6 +177,9 @@ class FredSource(Source):
         self, source_code: str, vintage_dates: list[str]
     ) -> list[dict[str, Any]]:
         """Fetch and normalize all pages for one bounded vintage-date batch."""
+        if source_code == "DFF" and vintage_dates == [DFF_INITIAL_VINTAGE_DATE]:
+            return await self._fetch_dff_initial_vintage(vintage_dates[0])
+
         pages: list[dict[str, Any]] = []
         expected: int | None = None
         offset = 0
@@ -312,6 +321,127 @@ class FredSource(Source):
                 return pages
             if not observations:
                 raise SourceError(f"FRED returned an empty page for {source_code} before count")
+
+    async def _fetch_dff_initial_vintage(self, vintage_date: str) -> list[dict[str, Any]]:
+        """Fetch the oversized first DFF vintage in annual observation-date windows.
+
+        All partitions belong to the original single-vintage SourceBatch. Nothing
+        is returned to the ingestion pipeline until every window and page has
+        been fetched and checked, so a failed partition cannot partially commit.
+        """
+        if vintage_date != DFF_INITIAL_VINTAGE_DATE:
+            raise SourceError("DFF initial-vintage partitioning received an unexpected vintage")
+
+        page_limit = min(self._page_limit, SMALL_OBSERVATION_PAGE_LIMIT)
+        combined_observations: list[dict[str, Any]] = []
+        expected_total = 0
+        partition_start = DFF_INITIAL_OBSERVATION_START
+
+        while partition_start <= DFF_INITIAL_OBSERVATION_END:
+            partition_end = min(date(partition_start.year, 12, 31), DFF_INITIAL_OBSERVATION_END)
+            expected_count: int | None = None
+            offset = 0
+            partition_rows = 0
+
+            while True:
+                params = {
+                    "series_id": "DFF",
+                    "api_key": self._api_key,
+                    "file_type": "json",
+                    "output_type": "3",
+                    "vintage_dates": vintage_date,
+                    "observation_start": partition_start.isoformat(),
+                    "observation_end": partition_end.isoformat(),
+                    "sort_order": "asc",
+                    "limit": str(page_limit),
+                    "offset": str(offset),
+                }
+                page = await self._get_json("series/observations", params, "DFF")
+                observations = page.get("observations")
+                count = page.get("count")
+                response_offset = page.get("offset")
+                if not isinstance(observations, list) or not isinstance(count, int):
+                    raise SourceError(
+                        "FRED DFF initial-vintage partition is missing observations or count"
+                    )
+                if count < 0 or (count == 0 and observations):
+                    raise SourceError("FRED returned an invalid count for the DFF initial vintage")
+                if expected_count is None:
+                    expected_count = count
+                elif count != expected_count:
+                    raise SourceError("FRED DFF partition count changed while paging")
+                if response_offset != offset:
+                    raise SourceError(
+                        "FRED DFF partition response offset did not match the request"
+                    )
+                if len(observations) > page_limit:
+                    raise SourceError("FRED DFF partition exceeded the requested page limit")
+
+                for raw_row in observations:
+                    if not isinstance(raw_row, dict) or not isinstance(raw_row.get("date"), str):
+                        raise SourceError("FRED returned a malformed DFF partition observation")
+                    try:
+                        raw_observation_date = date.fromisoformat(raw_row["date"])
+                    except ValueError:
+                        raise SourceError(
+                            "FRED returned an invalid DFF partition observation date"
+                        ) from None
+                    if not partition_start <= raw_observation_date <= partition_end:
+                        raise SourceError(
+                            "FRED returned a DFF observation outside its requested partition"
+                        )
+
+                normalized = self._normalize_vintage_matrix(
+                    "DFF", observations, vintage_dates=[vintage_date]
+                )
+                if len(normalized) != len(observations):
+                    raise SourceError(
+                        "FRED omitted the requested vintage value from a DFF initial-vintage row"
+                    )
+                for row in normalized:
+                    observation_date = date.fromisoformat(row["date"])
+                    if not partition_start <= observation_date <= partition_end:
+                        raise SourceError(
+                            "FRED returned a DFF observation outside its requested partition"
+                        )
+                    if row["realtime_start"] != vintage_date:
+                        raise SourceError(
+                            "FRED returned an unexpected vintage for the DFF initial vintage"
+                        )
+                combined_observations.extend(normalized)
+                partition_rows += len(observations)
+                offset += len(observations)
+
+                if offset >= expected_count:
+                    break
+                if not observations:
+                    raise SourceError(
+                        "FRED returned an empty DFF partition page before its reported count"
+                    )
+
+            if partition_rows != expected_count:
+                raise SourceError("FRED DFF partition rows did not reconcile to its reported count")
+            expected_total += expected_count
+            partition_start = partition_end.fromordinal(partition_end.toordinal() + 1)
+
+        keys = [(row["date"], row["realtime_start"]) for row in combined_observations]
+        if len(keys) != len(set(keys)):
+            raise SourceError(
+                "FRED DFF initial-vintage partitions contain duplicate observation keys"
+            )
+        if len(combined_observations) != expected_total:
+            raise SourceError(
+                "FRED DFF initial-vintage combined rows did not reconcile to partition counts"
+            )
+
+        return [
+            {
+                "observations": combined_observations,
+                "_fred_count": expected_total,
+                "_fred_empty_response": expected_total == 0,
+                "_fred_sentinel_empty": False,
+            }
+        ]
 
     @staticmethod
     def _is_known_empty_vintage_sentinel(

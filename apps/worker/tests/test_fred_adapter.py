@@ -130,6 +130,63 @@ async def test_problem_daily_series_keep_small_pages_and_only_dff_is_single_vint
     assert [row.value for row in parsed.rows] == [Decimal("1.25"), Decimal("2.25"), Decimal("3.25")]
 
 
+async def test_dff_first_vintage_is_partitioned_by_observation_year_only(
+    make_client: Factory,
+) -> None:
+    requests: list[httpx.Request] = []
+    later_requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/vintagedates"):
+            return httpx.Response(200, json=_vintages_response(["2005-06-28", "2005-07-06"]))
+        vintage = request.url.params["vintage_dates"]
+        if vintage == "2005-07-06":
+            later_requests.append(request)
+            assert "observation_start" not in request.url.params
+            assert "observation_end" not in request.url.params
+            return httpx.Response(
+                200,
+                json=_matrix_response([{"date": "1954-07-01", "DFF_20050706": "1.5"}], count=1),
+            )
+        requests.append(request)
+        start = request.url.params["observation_start"]
+        assert request.url.params["observation_end"]
+        assert vintage == "2005-06-28"
+        assert request.url.params["output_type"] == "3"
+        assert request.url.params["limit"] == "1000"
+        assert request.url.params["offset"] == "0"
+        return httpx.Response(
+            200,
+            json=_matrix_response([{"date": start, "DFF_20050628": "1.25"}], count=1),
+        )
+
+    source = _source(make_client(handler))
+    batches = [batch async for batch in source.iter_batches("DFF")]
+
+    assert len(batches) == 2
+    assert batches[0].batch_key == "fred-vintages:2005-06-28:2005-06-28"
+    assert batches[0].cursor_after == {"last_vintage_date": "2005-06-28"}
+    payload = await batches[0].fetch()
+    parsed = source.parse("DFF", payload)
+    source.validate("DFF", parsed, TODAY)
+
+    assert len(requests) == 52
+    assert requests[0].url.params["observation_start"] == "1954-07-01"
+    assert requests[0].url.params["observation_end"] == "1954-12-31"
+    assert requests[-1].url.params["observation_start"] == "2005-01-01"
+    assert requests[-1].url.params["observation_end"] == "2005-06-28"
+    assert all(request.url.params["series_id"] == "DFF" for request in requests)
+    assert len(parsed.rows) == 52
+    assert {row.vintage_date for row in parsed.rows} == {date(2005, 6, 28)}
+
+    # The next DFF vintage keeps the original unpartitioned single-vintage path.
+    later_payload = await batches[1].fetch()
+    assert len(later_requests) == 1
+    assert later_payload[0]["observations"] == [
+        {"date": "1954-07-01", "realtime_start": "2005-07-06", "value": "1.5"}
+    ]
+
+
 @pytest.mark.parametrize("series_code", ["DGS5", "DGS10"])
 async def test_valid_zero_observation_vintage_is_accepted(
     make_client: Factory, series_code: str
