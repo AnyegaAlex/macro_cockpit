@@ -766,9 +766,10 @@ class YahooProvider(_ScrubMixin):
 # ---- BIS --------------------------------------------------------------------
 class BisProvider(_ScrubMixin):
     name = "bis"
-    # Verify against https://stats.bis.org/api/v2/structure/dataflow/BIS
-    # if BIS publishes a new version. Override via constructor if needed.
     BASE = "https://stats.bis.org/api/v2/data/dataflow/BIS/WS_CBPOL/1.0/D"
+    HISTORY_OBSERVATIONS = 2000
+    MIN_BUSINESS_DAY_OBSERVATIONS = 1260
+    CACHE_VERSION = "v3"
 
     def __init__(self, http: HttpClient, cache: Cache,
                  countries: Sequence[str], cache_ttl: dict[str, int],
@@ -783,16 +784,17 @@ class BisProvider(_ScrubMixin):
         result = ProviderResult(provider=self.name)
         for cc in self.countries:
             try:
-                s = self._fetch_one(cc, run_id)
-                if s is not None:
-                    result.series[f"BIS_{cc}"] = s
-                else:
-                    result.errors.append(f"{cc}: empty")
+                series = self._fetch_one(cc, run_id)
+                result.series[f"BIS_{cc}"] = series
             except Exception as exc:  # noqa: BLE001
                 LOG.warning("bis failed", extra={
                     "run_id": run_id, "provider": self.name,
                     "series_id": cc, "outcome": "error"}, exc_info=exc)
                 result.errors.append(f"{cc}: {exc}")
+        if result.errors:
+            # BIS is treated as one seven-market input set. Do not expose a
+            # partial provider result if any configured market failed.
+            result.series.clear()
         result.duration_ms = (time.perf_counter() - started) * 1000.0
         LOG.info("provider done", extra={
             "run_id": run_id, "provider": self.name,
@@ -800,89 +802,173 @@ class BisProvider(_ScrubMixin):
             "duration_ms": round(result.duration_ms, 1)})
         return result
 
-    def _fetch_one(self, cc: str, run_id: str) -> Series | None:
-        key = f"bis:cbpol:v2:{cc}"
+    def _fetch_one(self, cc: str, run_id: str) -> Series:
+        key = f"bis:cbpol:{self.CACHE_VERSION}:{cc}"
         cached = self.cache.get(key)
         if cached is not None:
             raw = cached
         elif self.offline:
-            return None
+            raise RuntimeError(f"{cc}: no cached BIS history available offline")
         else:
-            # BIS v2 requires SDMX content negotiation. Do not rely on
-            # the old format=jsondata query parameter.
             url = f"{self.BASE}.{cc}"
-            # BIS publishes daily policy rates. Fetch ~5 years so the
-            # rolling z-score window (5 × 252 = 1260 obs) can fill.
-            r = self.http.get(
+            response = self.http.get(
                 url,
-                params={"lastNObservations": 1400},
+                params={"lastNObservations": self.HISTORY_OBSERVATIONS},
                 headers={
                     "Accept": "application/vnd.sdmx.data+json;version=1.0.0"
                 },
             )
-            if r.status_code != 200:
+            if response.status_code != 200:
                 raise RuntimeError(
-                    f"HTTP {r.status_code}: "
-                    f"{r.text[:300].replace(chr(10), ' ')}"
+                    f"HTTP {response.status_code}: "
+                    f"{response.text[:300].replace(chr(10), ' ')}"
                 )
             try:
-                payload = r.json()
+                payload = response.json()
             except ValueError as exc:
                 raise RuntimeError(
-                    f"invalid BIS JSON: {r.text[:200]!r}"
+                    f"invalid BIS JSON: {response.text[:200]!r}"
                 ) from exc
+            raw = self._normalise_sdmx_response(payload, cc)
+            # Cache only after the complete response has passed every check.
+            self.cache.set(key, raw, self.cache_ttl["D"])
 
-            data = payload.get("data", payload)
-            structure = data.get("structure", {})
-            obs_dim = structure.get("dimensions", {}).get("observation", [])
-            if isinstance(obs_dim, list):
-                obs_dim = obs_dim[0] if obs_dim else {}
-            date_values = obs_dim.get("values", [])
-
-            datasets = data.get("dataSets", [])
-            series_map = datasets[0].get("series", {}) if datasets else {}
-            first = next(iter(series_map.values()), {})
-            obs_map = first.get("observations", {})
-
-            raw = []
-            for idx_str, vals in obs_map.items():
-                try:
-                    idx = int(idx_str)
-                    period = str(date_values[idx]["id"])
-                    raw.append({
-                        "date": self._period_to_date(period),
-                        "value": float(vals[0]),
-                    })
-                except (KeyError, IndexError, ValueError, TypeError):
-                    continue
-
-            raw.sort(key=lambda x: x["date"])
-            if raw:
-                self.cache.set(key, raw, self.cache_ttl["D"])
-
-        if not raw:
-            return None
-
+        if not isinstance(raw, list) or len(raw) < self.MIN_BUSINESS_DAY_OBSERVATIONS:
+            count = len(raw) if isinstance(raw, list) else "invalid cache payload"
+            raise RuntimeError(
+                f"{cc}: {count} valid business-day observations; at least "
+                f"{self.MIN_BUSINESS_DAY_OBSERVATIONS} required"
+            )
         return Series(
             id=f"BIS_{cc}", label=f"Policy rate ({cc})", frequency="D",
             unit="%", source="BIS", transform_hint="level",
             values=[
-                Observation(datetime.fromisoformat(o["date"]), o["value"])
-                for o in raw
+                Observation(datetime.fromisoformat(item["date"]), float(item["value"]))
+                for item in raw
             ])
 
-    @staticmethod
-    def _period_to_date(period: str) -> str:
-        if len(period) == 7:
-            return f"{period}-01"
-        if len(period) == 4:
-            return f"{period}-12-31"
-        if "-Q" in period:
-            year, q = period.split("-Q", 1)
-            month = (int(q) - 1) * 3 + 1
-            return f"{year}-{month:02d}-01"
-        return period
+    @classmethod
+    def _normalise_sdmx_response(cls, payload: Any, country: str) -> list[dict[str, Any]]:
+        if not isinstance(payload, dict):
+            raise RuntimeError("BIS response must be a JSON object")
+        data = payload.get("data", payload)
+        if not isinstance(data, dict):
+            raise RuntimeError("BIS data payload must be an object")
+        structure = data.get("structure")
+        datasets = data.get("dataSets")
+        if not isinstance(structure, dict) or not isinstance(datasets, list) or len(datasets) != 1:
+            raise RuntimeError("BIS response must contain one dataset and a structure")
 
+        dimensions = structure.get("dimensions")
+        if not isinstance(dimensions, dict):
+            raise RuntimeError("BIS response is missing dimensions")
+        series_dimensions = dimensions.get("series")
+        observation_dimensions = dimensions.get("observation")
+        if not isinstance(series_dimensions, list) or not isinstance(observation_dimensions, list) or len(observation_dimensions) != 1:
+            raise RuntimeError("BIS response has an unexpected dimension layout")
+        obs_dimension = observation_dimensions[0]
+        if not isinstance(obs_dimension, dict) or obs_dimension.get("id") != "TIME_PERIOD":
+            raise RuntimeError("BIS observation dimension must be TIME_PERIOD")
+        date_values = obs_dimension.get("values")
+        if not isinstance(date_values, list) or not date_values:
+            raise RuntimeError("BIS response has no time-period values")
+
+        dimension_by_id = {item.get("id"): item for item in series_dimensions if isinstance(item, dict)}
+        if set(dimension_by_id) != {"FREQ", "REF_AREA"}:
+            raise RuntimeError("BIS series dimensions must be FREQ and REF_AREA")
+        if sorted(item.get("keyPosition") for item in series_dimensions) != [0, 1]:
+            raise RuntimeError("BIS series dimension key positions are inconsistent")
+        freq_values = dimension_by_id["FREQ"].get("values", [])
+        area_values = dimension_by_id["REF_AREA"].get("values", [])
+        if len(freq_values) != 1 or freq_values[0].get("id") != "D":
+            raise RuntimeError("BIS response is not a single daily series")
+        if len(area_values) != 1 or area_values[0].get("id") != country:
+            raise RuntimeError(f"BIS response country does not match requested {country}")
+
+        series_map = datasets[0].get("series") if isinstance(datasets[0], dict) else None
+        if not isinstance(series_map, dict) or len(series_map) != 1:
+            raise RuntimeError("BIS response must contain exactly one series")
+        series_key, series_payload = next(iter(series_map.items()))
+        expected_key = ":".join("0" for _ in sorted(series_dimensions, key=lambda item: item.get("keyPosition", 0)))
+        if series_key != expected_key or not isinstance(series_payload, dict):
+            raise RuntimeError("BIS series key does not match its declared dimensions")
+
+        observation_attributes = structure.get("attributes", {}).get("observation", [])
+        if not isinstance(observation_attributes, list):
+            raise RuntimeError("BIS observation attributes are malformed")
+        status_position = next(
+            (index + 1 for index, attribute in enumerate(observation_attributes)
+             if isinstance(attribute, dict) and attribute.get("id") == "OBS_STATUS"),
+            None,
+        )
+        if status_position is None:
+            raise RuntimeError("BIS response is missing OBS_STATUS metadata")
+        status_values = next(
+            attribute.get("values", []) for attribute in observation_attributes
+            if isinstance(attribute, dict) and attribute.get("id") == "OBS_STATUS"
+        )
+        if not isinstance(status_values, list):
+            raise RuntimeError("BIS OBS_STATUS values are malformed")
+
+        observations = series_payload.get("observations")
+        if not isinstance(observations, dict):
+            raise RuntimeError("BIS response is missing the observation map")
+        expected_indexes = {str(index) for index in range(len(date_values))}
+        if set(observations) != expected_indexes:
+            raise RuntimeError("BIS observation indexes do not reconcile with TIME_PERIOD")
+
+        rows: list[dict[str, Any]] = []
+        seen_dates: set[str] = set()
+        for index in range(len(date_values)):
+            period = date_values[index].get("id") if isinstance(date_values[index], dict) else None
+            if not isinstance(period, str):
+                raise RuntimeError(f"BIS TIME_PERIOD at index {index} is malformed")
+            try:
+                day = date.fromisoformat(period)
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError(f"BIS returned invalid daily period {period!r}") from exc
+            if day.isoformat() != period:
+                raise RuntimeError(f"BIS returned non-daily period {period!r}")
+            date_key = day.isoformat()
+            if date_key in seen_dates:
+                raise RuntimeError(f"BIS returned duplicate observation date {date_key}")
+            seen_dates.add(date_key)
+
+            values = observations[str(index)]
+            if not isinstance(values, list) or len(values) != len(observation_attributes) + 1:
+                raise RuntimeError(f"BIS observation {date_key} has malformed attributes")
+            status_index = values[status_position]
+            if not isinstance(status_index, int) or status_index < 0 or status_index >= len(status_values):
+                raise RuntimeError(f"BIS observation {date_key} has invalid OBS_STATUS index")
+            status = status_values[status_index].get("id")
+            value = values[0]
+            if status == "M":
+                # OBS_STATUS is authoritative; BIS may retain a numeric
+                # placeholder alongside an observation marked missing.
+                continue
+            if status != "A":
+                raise RuntimeError(f"BIS observation {date_key} has unsupported OBS_STATUS {status!r}")
+            if value is None or isinstance(value, bool):
+                raise RuntimeError(f"BIS normal observation {date_key} has no numeric value")
+            try:
+                numeric = float(value)
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError(f"BIS observation {date_key} has invalid numeric value") from exc
+            if not isfinite(numeric):
+                raise RuntimeError(f"BIS observation {date_key} is non-finite")
+            # The research engine uses a 252-session daily convention. BIS may
+            # publish carried/placeholder weekend values for some markets.
+            if day.weekday() >= 5:
+                continue
+            rows.append({"date": date_key, "value": numeric})
+
+        rows.sort(key=lambda item: item["date"])
+        if len(rows) < cls.MIN_BUSINESS_DAY_OBSERVATIONS:
+            raise RuntimeError(
+                f"BIS {country}: only {len(rows)} valid business-day observations; "
+                f"at least {cls.MIN_BUSINESS_DAY_OBSERVATIONS} required"
+            )
+        return rows
 
 # ---- IMF SDMX 3.0 -----------------------------------------------------------
 # IMF SDMX 3.0: current dimension order is COUNTRY/REF_AREA, INDICATOR, FREQUENCY for IFS;
