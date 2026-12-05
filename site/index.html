@@ -5,64 +5,81 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Macro Cockpit: a global macroeconomic research dashboard with explicit observation and vintage dates.">
   <meta name="theme-color" content="#101820">
+  <meta name="color-scheme" content="light">
   <title>Macro Cockpit | Global Macro Intelligence</title>
   <link rel="stylesheet" href="./assets/site.css">
   <script defer src="./assets/app.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
   <header class="topbar">
-    <a class="brand" href="./"><span class="brand-mark">MC</span><span><strong>MACRO COCKPIT</strong><small>GLOBAL MACRO INTELLIGENCE</small></span></a>
+    <a class="brand" href="./" aria-label="Macro Cockpit home"><span class="brand-mark" aria-hidden="true">MC</span><span><strong>MACRO COCKPIT</strong><small>GLOBAL MACRO INTELLIGENCE</small></span></a>
     <nav aria-label="Primary navigation"><a href="#overview">Overview</a><a href="#history">History</a><a href="#indicators">Indicators</a><a href="#sources">Sources</a><a href="#reports">Reports</a></nav>
-    <div class="top-meta"><span class="live-dot"></span><span id="run-status">Loading latest snapshot</span></div>
+    <div class="top-meta"><span class="live-dot" aria-hidden="true"></span><span id="run-status" role="status" aria-live="polite" aria-atomic="true">Loading latest snapshot</span></div>
   </header>
-  <main>
-    <section class="page-head" id="overview">
-      <div><div class="eyebrow">RESEARCH DASHBOARD <span class="eyebrow-line"></span> GLOBAL MACRO</div><h1>Macro state</h1><p class="lede">A structured view of growth, inflation, liquidity and financial conditions.</p></div>
-      <div class="asof"><span>KNOWLEDGE DATE</span><strong id="as-of">Loading…</strong><small id="generated-at">Snapshot time unavailable</small></div>
+  <main id="main-content" tabindex="-1">
+    <section class="page-head" id="overview" aria-labelledby="overview-heading">
+      <div><div class="eyebrow">RESEARCH DASHBOARD <span class="eyebrow-line" aria-hidden="true"></span> GLOBAL MACRO</div><h1 id="overview-heading">Macro state</h1><p class="lede">A structured view of growth, inflation, liquidity and financial conditions.</p></div>
+      <div class="asof"><span>KNOWLEDGE DATE</span><strong><time id="as-of" datetime="">Loading…</time></strong><small><time id="generated-at" datetime="">Snapshot time unavailable</time></small></div>
     </section>
-    <section class="regime-strip">
+    <section class="regime-strip" aria-labelledby="regime-name">
       <div class="regime-main"><span class="section-kicker">CURRENT REGIME</span><h2 id="regime-name">Not classified</h2><p id="regime-description">A regime is shown only when the required macro composites are available.</p></div>
-      <div class="regime-meta"><div><span>Series loaded</span><strong id="series-count">—</strong></div><div><span>Providers</span><strong id="provider-count">—</strong></div><div><span>Vintage methods</span><strong id="vintage-methods">—</strong></div></div>
+      <dl class="regime-meta"><div><dt>Series loaded</dt><dd id="series-count">—</dd></div><div><dt>Providers</dt><dd id="provider-count">—</dd></div><div><dt>Vintage methods</dt><dd id="vintage-methods">—</dd></div></dl>
     </section>
-    <section class="section-block">
-      <div class="section-heading"><div><span class="section-kicker">01 / MACRO DRIVERS</span><h2>Composite readings</h2></div><p>Standardised readings in units of historical volatility (σ).</p></div>
-      <div class="metric-grid" id="composite-cards"><div class="loading-card">Loading macro composites…</div></div>
+    <section class="section-block" aria-labelledby="composites-heading">
+      <div class="section-heading"><div><span class="section-kicker">01 / MACRO DRIVERS</span><h2 id="composites-heading">Composite readings</h2></div><p>Standardised readings in units of historical volatility (σ).</p></div>
+      <div class="metric-grid" id="composite-cards" aria-busy="true"><div class="loading-card">Loading macro composites…</div></div>
     </section>
-    <section class="section-block" id="history">
-      <div class="section-heading"><div><span class="section-kicker">02 / HISTORICAL CONTEXT</span><h2>Composite history</h2></div><p id="history-basis">History basis will be displayed with the chart.</p></div>
-      <div class="panel chart-panel"><div class="chart-toolbar"><div class="chart-legend" id="chart-legend"></div><div class="chart-note">Latest currently stored vintage</div></div><div id="history-chart" class="history-chart"><div class="loading-card">Loading historical composites…</div></div><div class="chart-axis"><span>Earlier observations</span><span>Latest</span></div></div>
-      <div class="download-row"><span>Download derived research history</span><a href="./data/composites_history.csv" download>CSV <span>↓</span></a><a href="./data/composites_history.json" download>JSON <span>↓</span></a></div>
-    </section>
-    <section class="two-col section-block">
-      <div id="indicators"><div class="section-heading compact"><div><span class="section-kicker">03 / MARKET & ECONOMIC EVENTS</span><h2>What changed</h2></div></div>
-        <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Indicator</th><th>Latest</th><th>Change</th><th>Z</th><th>Observation</th></tr></thead><tbody id="changes-body"><tr><td colspan="5" class="empty">Loading changes…</td></tr></tbody></table></div></div>
+    <section class="section-block" id="history" aria-labelledby="history-heading">
+      <div class="section-heading"><div><span class="section-kicker">02 / HISTORICAL CONTEXT</span><h2 id="history-heading">Composite history</h2></div><p id="history-basis">History basis will be displayed with the chart.</p></div>
+      <div class="panel chart-panel"><div class="chart-toolbar"><div class="chart-legend" id="chart-legend" role="group" aria-label="Chart legend"></div><div class="chart-note">Latest currently stored vintage</div></div><div id="history-chart" class="history-chart" aria-busy="true"><div class="loading-card">Loading historical composites…</div></div><div class="chart-axis"><span id="chart-start-label">Earlier observations</span><span id="chart-end-label">Latest</span></div>
+        <details class="chart-data-details"><summary>View chart data as a table</summary><div class="table-wrap"><table><caption class="sr-only">Historical composite values in standard deviations</caption><thead id="history-table-head"><tr><th scope="col">Observation date</th></tr></thead><tbody id="history-table-body"><tr><td class="empty">Chart data will appear here when the snapshot loads.</td></tr></tbody></table></div></details>
       </div>
-      <div><div class="section-heading compact"><div><span class="section-kicker">04 / RULE-BASED MONITORING</span><h2>Active alerts</h2></div></div><div class="panel alerts-panel" id="alerts-list"><div class="empty">Loading alerts…</div></div></div>
+      <p id="history-chart-description" class="sr-only">The historical chart shows standardised macro composite readings. Use the chart data table for exact values.</p>
+      <div class="download-row"><span>Download derived research history</span><a href="./data/composites_history.csv" download>CSV <span aria-hidden="true">↓</span></a><a href="./data/composites_history.json" download>JSON <span aria-hidden="true">↓</span></a></div>
     </section>
-    <section class="section-block" id="sources">
-      <div class="section-heading"><div><span class="section-kicker">05 / DATA QUALITY</span><h2>Provider coverage</h2></div><p>Freshness is measured against each series' expected frequency.</p></div>
-      <div class="source-grid" id="source-grid"><div class="loading-card">Loading provider status…</div></div>
-      <div class="panel provenance-panel"><div class="provenance-title">Vintage and availability semantics</div><div class="provenance-grid">
+    <div class="two-col section-block">
+      <section id="indicators" aria-labelledby="indicators-heading">
+        <div class="section-heading compact"><div><span class="section-kicker">03 / MARKET & ECONOMIC EVENTS</span><h2 id="indicators-heading">What changed</h2></div></div>
+        <p id="changes-help" class="table-help">Change compares with the previous available observation; units depend on the indicator. Z-score is the latest transformed reading relative to its rolling five-year history. Observation is the date the value describes, not necessarily its publication date.</p>
+        <div class="panel table-panel"><div class="table-wrap"><table aria-describedby="changes-help"><caption class="sr-only">Latest indicator levels, changes, standardised readings and observation dates</caption><thead><tr><th scope="col">Indicator</th><th scope="col">Latest</th><th scope="col"><abbr title="Change from the previous available observation">Change</abbr></th><th scope="col"><abbr title="Rolling five-year z-score of the transformed series">Z-score</abbr></th><th scope="col">Observation date</th></tr></thead><tbody id="changes-body" aria-busy="true"><tr><td colspan="5" class="empty">Loading changes…</td></tr></tbody></table></div></div>
+      </section>
+      <section id="alerts" aria-labelledby="alerts-heading">
+        <div class="section-heading compact"><div><span class="section-kicker">04 / RULE-BASED MONITORING</span><h2 id="alerts-heading">Active alerts</h2></div></div>
+        <div class="panel alerts-panel" id="alerts-list" aria-busy="true"><div class="empty">Loading alerts…</div></div>
+      </section>
+    </div>
+    <section class="section-block" id="sources" aria-labelledby="sources-heading">
+      <div class="section-heading"><div><span class="section-kicker">05 / DATA QUALITY</span><h2 id="sources-heading">Provider coverage</h2></div><p>Freshness is measured against each series' expected frequency.</p></div>
+      <div class="source-grid" id="source-grid" aria-busy="true"><div class="loading-card">Loading provider status…</div></div>
+      <div class="panel provenance-panel"><h3 class="provenance-title">Vintage and availability semantics</h3><div class="provenance-grid">
         <div><b>Provider vintage</b><p>The source supplies a revision or real-time date. FRED/ALFRED observations use the provider's <code>realtime_start</code>.</p></div>
         <div><b>First observed</b><p>The provider adapter does not expose a complete revision history. The stored date records when Macro Cockpit first retrieved a value, and unchanged values are not repeatedly reinserted.</p></div>
         <div><b>Historical chart</b><p>The chart uses the latest vintage currently available for each observation date. It is not a point-in-time backtest. Use explicit <code>as_of</code> reads for point-in-time research.</p></div>
       </div></div>
     </section>
-    <section class="section-block" id="reports">
-      <div class="section-heading"><div><span class="section-kicker">06 / RESEARCH ARCHIVE</span><h2>Reports and downloads</h2></div><p>Timestamped HTML reports and derived data snapshots.</p></div>
+    <section class="section-block" id="reports" aria-labelledby="reports-heading">
+      <div class="section-heading"><div><span class="section-kicker">06 / RESEARCH ARCHIVE</span><h2 id="reports-heading">Reports and downloads</h2></div><p>Timestamped HTML reports and derived data snapshots.</p></div>
       <div class="panel reports-panel">
-        <div class="report-latest"><div><span class="section-kicker">LATEST FULL REPORT</span><strong>Macro Cockpit research report</strong><small>Detailed indicator table, composite decomposition and freshness.</small></div><a id="latest-report" href="./reports/latest.html">Open report <span>↗</span></a></div>
-        <div class="report-history" id="report-history"><div class="empty">Loading report archive…</div></div>
+        <div class="report-latest"><div><span class="section-kicker">LATEST FULL REPORT</span><strong>Macro Cockpit research report</strong><small>Detailed indicator table, composite decomposition and freshness.</small></div><a id="latest-report" href="./reports/latest.html">Open report</a></div>
+        <div class="report-history" id="report-history" aria-busy="true"><div class="empty">Loading report archive…</div></div>
         <div class="report-pagination" id="report-pagination" hidden>
           <button type="button" id="reports-newer" disabled>Newer</button>
-          <span id="reports-page">Showing 0 reports</span>
+          <span id="reports-page" role="status" aria-live="polite" aria-atomic="true">Showing 0 reports</span>
           <button type="button" id="reports-older" disabled>Older</button>
         </div>
-        <div class="download-row inside"><span>Snapshot exports</span><a href="./data/macro_state.json" download>Macro state JSON <span>↓</span></a><a href="./data/provider_health.json" download>Provider health JSON <span>↓</span></a></div>
-        <div class="download-row inside" id="raw-series-downloads" hidden><span>Provider-level series (redistribution approved)</span><a href="./data/series_latest.csv" download>Latest series CSV <span>↓</span></a><a href="./data/series_latest.json" download>Latest series JSON <span>↓</span></a></div>
+        <div class="download-row inside"><span>Snapshot exports</span><a href="./data/macro_state.json" download>Macro state JSON <span aria-hidden="true">↓</span></a><a href="./data/provider_health.json" download>Provider health JSON <span aria-hidden="true">↓</span></a></div>
+        <div class="download-row inside" id="raw-series-downloads" hidden><span>Provider-level series (redistribution approved)</span><a href="./data/series_latest.csv" download>Latest series CSV <span aria-hidden="true">↓</span></a><a href="./data/series_latest.json" download>Latest series JSON <span aria-hidden="true">↓</span></a></div>
       </div>
     </section>
-    <footer class="footer"><div class="footer-brand"><span class="brand-mark">MC</span><span><strong>MACRO COCKPIT</strong><small>GLOBAL MACRO INTELLIGENCE</small></span></div><p>Research and data visualisation only. Not investment advice or a recommendation to buy or sell any instrument.</p><small id="footer-version">Snapshot metadata unavailable</small></footer>
+    <footer class="footer"><div class="footer-brand"><span class="brand-mark" aria-hidden="true">MC</span><span><strong>MACRO COCKPIT</strong><small>GLOBAL MACRO INTELLIGENCE</small></span></div><p>Research and data visualisation only. Not investment advice or a recommendation to buy or sell any instrument.</p><small id="footer-version">Snapshot metadata unavailable</small></footer>
   </main>
+  <noscript>
+    <section class="noscript-message" aria-labelledby="noscript-heading">
+      <h2 id="noscript-heading">JavaScript is required for the interactive dashboard</h2>
+      <p>The dashboard could not load interactive charts, provider status or report navigation. You can still open the latest report and download the published snapshot files directly.</p>
+      <ul><li><a href="./reports/latest.html">Latest research report</a></li><li><a href="./data/macro_state.json">Macro state JSON</a></li><li><a href="./data/provider_health.json">Provider health JSON</a></li><li><a href="./data/composites_history.csv">Composite history CSV</a></li><li><a href="./data/composites_history.json">Composite history JSON</a></li></ul>
+    </section>
+  </noscript>
 </body>
 </html>

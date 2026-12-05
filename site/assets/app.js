@@ -4,11 +4,23 @@ const fmt = (n, digits=2) => Number.isFinite(Number(n)) ? Number(n).toFixed(digi
 const safe = (value) => String(value ?? "—").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 const labels = {GROWTH:"Growth",INFLATION:"Inflation",LIQUIDITY:"Liquidity",RISK:"Risk",USD:"US dollar",CURVE:"Yield curve",LABOR:"Labor",HOUSING:"Housing"};
 const colours = {GROWTH:"#315f7c",INFLATION:"#b56a43",LIQUIDITY:"#54836f",RISK:"#a44b45",USD:"#8874a2",CURVE:"#ad873d",LABOR:"#5f8090",HOUSING:"#82926a"};
+const BUSY_IDS = ["composite-cards","history-chart","changes-body","alerts-list","source-grid","report-history"];
 async function getJson(path){const response=await fetch(path,{cache:"no-store"});if(!response.ok)throw new Error(path+" returned "+response.status);return response.json();}
+
+function setDashboardBusy(busy){
+  BUSY_IDS.forEach(function(id){el(id).setAttribute("aria-busy",String(busy));});
+}
+
+function setTime(id, value, prefix=""){
+  const node=el(id), raw=String(value||"");
+  if(!raw){node.removeAttribute("datetime");node.textContent="—";return;}
+  node.setAttribute("datetime",raw);
+  node.textContent=prefix+raw.slice(0,16).replace("T"," ")+(raw.includes("T")?" UTC":"");
+}
 
 function renderComposites(items){
   const root=el("composite-cards");
-  if(!items||!items.length){root.innerHTML='<div class="loading-card">No valid composites were produced for this snapshot.</div>';return;}
+  if(!items||!items.length){root.innerHTML='<div class="empty">No valid composites were produced for this snapshot.</div>';return;}
   root.innerHTML=items.map(function(item){
     const name=labels[item.name]||item.name, v=Number(item.value);
     const klass=v>0.15?"positive":v<-.15?"negative":"";
@@ -18,19 +30,34 @@ function renderComposites(items){
   }).join("");
 }
 
+function renderChartTable(rows, keys){
+  const head=el("history-table-head"), body=el("history-table-body");
+  head.innerHTML='<tr><th scope="col">Observation date</th>'+keys.map(function(k){return '<th scope="col">'+safe(labels[k]||k)+' (σ)</th>';}).join("")+'</tr>';
+  if(!rows.length){body.innerHTML='<tr><td colspan="'+(keys.length+1)+'" class="empty">No historical composite observations are available.</td></tr>';return;}
+  body.innerHTML=rows.map(function(row){
+    const date=String(row.date||"");
+    const cells=keys.map(function(k){return '<td>'+((row[k]==null||!Number.isFinite(Number(row[k])))?"—":fmt(Number(row[k]))+"σ")+'</td>';}).join("");
+    return '<tr><th scope="row">'+(date?'<time datetime="'+safe(date)+'">'+safe(date)+'</time>':"—")+'</th>'+cells+'</tr>';
+  }).join("");
+}
+
 function renderChart(payload){
   const host=el("history-chart"), legend=el("chart-legend"), rows=payload&&payload.series||[];
-  if(!rows.length){host.innerHTML='<div class="empty">No composite history is available yet.</div>';return;}
+  if(!rows.length){host.innerHTML='<div class="empty">No composite history is available yet.</div>';legend.textContent="";renderChartTable([],[]);el("history-chart-description").textContent="No historical composite observations are available.";el("history-basis").textContent=payload&&payload.history_basis||"History basis unavailable.";return;}
   const keys=Object.keys(rows[0]).filter(function(k){return k!=="date"&&rows.some(function(r){return r[k]!=null&&Number.isFinite(Number(r[k]));});});
-  if(!keys.length){host.innerHTML='<div class="empty">No chartable composite history.</div>';return;}
-  legend.innerHTML=keys.map(function(k){return '<span class="legend-item"><i class="legend-line" style="--legend:'+(colours[k]||"#687982")+'"></i>'+safe(labels[k]||k)+'</span>';}).join("");
-  const w=1000,h=250,left=36,right=18,top=14,bottom=22;
+  if(!keys.length){host.innerHTML='<div class="empty">No chartable composite history.</div>';legend.textContent="";renderChartTable([],[]);el("history-chart-description").textContent="No chartable composite history is available.";return;}
+  legend.innerHTML=keys.map(function(k){return '<span class="legend-item"><i class="legend-line" aria-hidden="true" style="--legend:'+(colours[k]||"#687982")+'"></i>'+safe(labels[k]||k)+'</span>';}).join("");
+  const dates=rows.map(function(r){return String(r.date||"");}).filter(Boolean);
+  const start=dates[0]||"Earlier observations", end=dates[dates.length-1]||"Latest";
+  el("chart-start-label").textContent=start;el("chart-end-label").textContent=end;
+  const w=1000,h=250,left=48,right=18,top=14,bottom=22;
   const values=rows.flatMap(function(r){return keys.map(function(k){return r[k]==null?NaN:Number(r[k]);}).filter(Number.isFinite);});
   let min=Math.min(-1,...values),max=Math.max(1,...values);if(max-min<.2){max+=.1;min-=.1;}
   const x=function(i){return left+(i/Math.max(1,rows.length-1))*(w-left-right);};
   const y=function(v){return top+((max-v)/(max-min))*(h-top-bottom);};
-  const grid=[min,(min+max)/2,max];let svg='<svg viewBox="0 0 '+w+' '+h+'" role="img" aria-label="Historical macro composite chart">';
-  grid.forEach(function(v){svg+='<line x1="'+left+'" x2="'+(w-right)+'" y1="'+y(v)+'" y2="'+y(v)+'" stroke="#e7ecef" stroke-width="1"/><text x="4" y="'+(y(v)+3)+'" font-size="10" fill="#84929a">'+v.toFixed(1)+'</text>';});
+  const grid=[min,(min+max)/2,max];
+  let svg='<svg viewBox="0 0 '+w+' '+h+'" role="img" aria-labelledby="history-chart-svg-title history-chart-svg-description"><title id="history-chart-svg-title">Historical macro composite chart</title><desc id="history-chart-svg-description">Standardised composite readings from '+safe(start)+' through '+safe(end)+'. Values are expressed in standard deviations. Exact values are available in the chart data table.</desc>';
+  grid.forEach(function(v){svg+='<line x1="'+left+'" x2="'+(w-right)+'" y1="'+y(v)+'" y2="'+y(v)+'" stroke="#e7ecef" stroke-width="1"/><text x="4" y="'+(y(v)+3)+'" font-size="10" fill="#84929a">'+v.toFixed(1)+'σ</text>';});
   if(min<0&&max>0)svg+='<line x1="'+left+'" x2="'+(w-right)+'" y1="'+y(0)+'" y2="'+y(0)+'" stroke="#aab6bd" stroke-dasharray="4 4"/>';
   keys.forEach(function(k){
     let points=[];
@@ -45,42 +72,50 @@ function renderChart(payload){
     flush();
   });
   svg+="</svg>";host.innerHTML=svg;
+  renderChartTable(rows,keys);
+  el("history-chart-description").textContent="The chart displays "+keys.map(function(k){return labels[k]||k;}).join(", ")+" from "+start+" to "+end+". Values are standard deviations. Open the chart data table for exact observations.";
   el("history-basis").textContent=payload.history_basis||"Latest available vintage for each observation date.";
 }
 
 function renderChanges(items){
   const body=el("changes-body");
-  if(!items||!items.length){body.innerHTML='<tr><td colspan="5" class="empty">No fresh indicator changes available.</td></tr>';return;}
+  if(!items||!items.length){body.innerHTML='<tr><td colspan="5" class="empty">No fresh indicator changes are available in this snapshot.</td></tr>';return;}
   body.innerHTML=items.slice(0,18).map(function(r){
     const v=Number(r.change_value),cls=v>0?"positive-text":v<0?"negative-text":"";
-    return '<tr><td>'+safe(r.label)+'</td><td>'+safe(r.level)+'</td><td class="'+cls+'">'+safe(r.change_str)+'</td><td>'+safe(r.z_str)+'</td><td>'+safe(r.last_obs)+'</td></tr>';
+    const observation=String(r.last_obs||"");
+    return '<tr><td>'+safe(r.label)+'</td><td>'+safe(r.level)+'</td><td class="'+cls+'">'+safe(r.change_str)+'</td><td>'+safe(r.z_str)+'</td><td>'+(observation?'<time datetime="'+safe(observation)+'">'+safe(observation)+'</time>':"—")+'</td></tr>';
   }).join("");
 }
 
 function renderAlerts(items){
   const root=el("alerts-list");
   if(!items||!items.length){root.innerHTML='<div class="empty">No active rule-based alerts in this snapshot.</div>';return;}
-  root.innerHTML=items.map(function(a){return '<div class="alert-row"><div class="alert-top"><span class="alert-title">'+safe(a.title)+'</span><span class="alert-tier">'+safe(a.tier)+'</span></div><p>'+safe(a.description)+' · '+safe(a.message)+'</p></div>';}).join("");
+  root.innerHTML=items.map(function(a){
+    const affected=(a.fired||[]).map(function(item){return item.series_id;}).filter(Boolean);
+    const affectedText=affected.length?'<p class="alert-affected">Affected series: '+safe([...new Set(affected)].join(", "))+'</p>':"";
+    return '<article class="alert-row"><div class="alert-top"><span class="alert-title">'+safe(a.title)+'</span><span class="alert-tier">'+safe(a.tier)+'</span></div><p>'+safe(a.description)+' · '+safe(a.message)+'</p>'+affectedText+'</article>';
+  }).join("");
 }
 
 function renderSources(payload){
   const root=el("source-grid"),providers=payload&&payload.providers||{},names={fred:"FRED / ALFRED",yahoo:"Yahoo Finance",bis:"BIS",imf:"IMF",cftc:"CFTC",oecd:"OECD"};
   const items=Object.entries(providers);el("provider-count").textContent=items.length;
-  if(!items.length){root.innerHTML='<div class="loading-card">No provider coverage reported.</div>';return;}
+  if(!items.length){root.innerHTML='<div class="empty">No provider coverage was reported.</div>';return;}
   root.innerHTML=items.map(function(pair){
-    const id=pair[0],v=pair[1],hasStale=v.stale>0;
+    const id=pair[0],v=pair[1],hasStale=Number(v.stale||0)>0;
     const sourceState=v.source_status||"active",runState=v.last_run_status;
-    let status="Not yet run";
-    if(sourceState==="paused")status="Paused";
-    else if(sourceState==="degraded")status="Degraded";
-    else if(runState==="failed")status="Last run failed";
-    else if(v.series>0)status=hasStale?"Review freshness":"Available";
-    else if(runState==="succeeded")status="No stored observations";
-    else if(runState==="running")status="Running";
+    let status="Not yet run",tone="neutral";
+    if(sourceState==="paused"){status="Paused";tone="neutral";}
+    else if(sourceState==="degraded"){status="Degraded";tone="error";}
+    else if(runState==="failed"){status="Last run failed";tone="error";}
+    else if(Number(v.series||0)>0){status=hasStale?"Review freshness":"Available";tone=hasStale?"warning":"success";}
+    else if(runState==="succeeded"){status="No stored observations";tone="warning";}
+    else if(runState==="running"){status="Running";tone="warning";}
     const name=v.name||names[id]||id.toUpperCase();
     const lastRun=v.last_run_finished_at||v.last_run_started_at;
-    const runMeta=lastRun?("Last run "+lastRun.slice(0,16).replace("T"," ")+" · "+safe(v.rows_inserted||0)+" inserted"):"No ingestion run recorded";
-    return '<article class="source-card"><div class="source-card-top"><strong>'+safe(name)+'</strong><span class="source-status">'+safe(status)+'</span></div><div class="source-count">'+safe(v.series)+' <small>series</small></div><div class="source-breakdown"><span class="fresh">'+safe(v.fresh)+' fresh</span><span>'+safe(v.aging)+' aging</span><span class="stale">'+safe(v.stale)+' stale</span></div><div class="source-last-run">'+safe(runMeta)+'</div></article>';
+    const runTime=lastRun?String(lastRun).slice(0,16).replace("T"," "):"";
+    const runMeta=lastRun?('Last run <time datetime="'+safe(lastRun)+'">'+safe(runTime)+' UTC</time> · '+safe(v.rows_inserted||0)+' inserted') : "No ingestion run recorded";
+    return '<article class="source-card"><div class="source-card-top"><strong>'+safe(name)+'</strong><span class="source-status status--'+tone+'">'+safe(status)+'</span></div><div class="source-count">'+safe(v.series)+' <small>series</small></div><div class="source-breakdown"><span class="fresh">'+safe(v.fresh)+' fresh</span><span>'+safe(v.aging)+' aging</span><span class="stale">'+safe(v.stale)+' stale</span></div><div class="source-last-run">'+runMeta+'</div></article>';
   }).join("");
 }
 
@@ -96,37 +131,52 @@ function archiveHref(path, prefix){
 }
 
 function renderReportPage(){
-  const root=el("report-history");
-  const pagination=el("report-pagination");
+  const root=el("report-history"),pagination=el("report-pagination");
   const totalPages=Math.max(1,Math.ceil(reportItems.length/REPORTS_PER_PAGE));
   reportPage=Math.min(reportPage,totalPages-1);
-  if(!reportItems.length){
-    root.innerHTML='<div class="empty">No archived reports yet.</div>';
-    pagination.hidden=true;
-    return;
-  }
+  if(!reportItems.length){root.innerHTML='<div class="empty">No archived reports yet.</div>';pagination.hidden=true;return;}
   pagination.hidden=false;
   const start=reportPage*REPORTS_PER_PAGE;
   const pageItems=reportItems.slice(start,start+REPORTS_PER_PAGE);
   root.innerHTML=pageItems.map(function(item){
     const href=archiveHref(item.path,"reports");
     const snapshot=item.snapshot_path?archiveHref(item.snapshot_path,"data"):"";
-    const modified=(item.as_of||item.modified_at||"").slice(0,16).replace("T"," ");
-    const downloads=snapshot?'<a href="'+safe(snapshot)+'" download>JSON ↓</a>':'';
-    return '<div class="report-item"><div><strong>'+safe(item.name)+'</strong><small>'+safe(modified)+' · '+Math.round((item.size_bytes||0)/1024)+' KB</small></div><span class="report-links"><a href="'+safe(href)+'">Open ↗</a>'+downloads+'</span></div>';
+    const modified=String(item.as_of||item.modified_at||"");
+    const displayDate=modified.slice(0,16).replace("T"," ")+(modified.includes("T")?" UTC":"");
+    const downloads=snapshot?'<a href="'+safe(snapshot)+'" download aria-label="Download data snapshot for '+safe(item.name)+'">JSON <span aria-hidden="true">↓</span></a>':'';
+    const size=Math.round((Number(item.size_bytes)||0)/1024);
+    return '<div class="report-item"><div><strong>'+safe(item.name)+'</strong><small>'+(modified?'<time datetime="'+safe(modified)+'">'+safe(displayDate)+'</time>':'Date unavailable')+' · '+size+' KB</small></div><span class="report-links"><a href="'+safe(href)+'" aria-label="Open report: '+safe(item.name)+'">Open report</a>'+downloads+'</span></div>';
   }).join("");
-  el("reports-page").textContent="Showing "+(start+1)+"-"+Math.min(start+REPORTS_PER_PAGE,reportItems.length)+" of "+reportItems.length;
+  el("reports-page").textContent="Showing "+(start+1)+"-"+Math.min(start+REPORTS_PER_PAGE,reportItems.length)+" of "+reportItems.length+" reports";
   el("reports-newer").disabled=reportPage===0;
   el("reports-older").disabled=reportPage>=totalPages-1;
 }
 
-function renderReports(items){
-  reportItems=Array.isArray(items)?items:[];
-  reportPage=0;
-  renderReportPage();
+function renderReports(items){reportItems=Array.isArray(items)?items:[];reportPage=0;renderReportPage();}
+
+function showUnavailable(){
+  setTime("as-of","");el("generated-at").textContent="Snapshot time unavailable";
+  el("series-count").textContent="—";el("provider-count").textContent="—";el("vintage-methods").textContent="—";
+  el("regime-name").textContent="Not available";
+  el("regime-description").textContent="The published macro state could not be loaded.";
+  el("composite-cards").innerHTML='<div class="empty">Composite readings are unavailable because the published snapshot could not be loaded.</div>';
+  el("history-chart").innerHTML='<div class="empty">Historical composites are unavailable because the published snapshot could not be loaded.</div>';
+  el("history-basis").textContent="History basis unavailable.";
+  el("history-chart-description").textContent="Historical composite chart unavailable.";
+  el("history-table-head").innerHTML='<tr><th scope="col">Observation date</th></tr>';
+  el("history-table-body").innerHTML='<tr><td class="empty">Historical data is unavailable.</td></tr>';
+  el("chart-legend").textContent="";
+  el("changes-body").innerHTML='<tr><td colspan="5" class="empty">Indicator changes are unavailable because the published snapshot could not be loaded.</td></tr>';
+  el("alerts-list").innerHTML='<div class="empty">Alert status is unavailable because the published snapshot could not be loaded.</div>';
+  el("source-grid").innerHTML='<div class="empty">Provider status is unavailable because the published snapshot could not be loaded.</div>';
+  el("report-history").innerHTML='<div class="empty">The report archive could not be loaded. The latest report link may still be available.</div>';
+  el("report-pagination").hidden=true;
+  el("footer-version").textContent="Snapshot metadata unavailable";
+  el("run-status").textContent="Snapshot unavailable. Published data could not be loaded.";
 }
 
 async function load(){
+  setDashboardBusy(true);
   try{
     const data=await Promise.all([
       getJson("./data/macro_state.json"),getJson("./data/composites_history.json"),
@@ -135,8 +185,8 @@ async function load(){
     ]);
     const state=data[0],history=data[1],health=data[2],manifest=data[3],reports=data[4];
     el("run-status").textContent="Snapshot published";
-    el("as-of").textContent=state.as_of||"—";
-    el("generated-at").textContent=state.generated_at?"Generated "+state.generated_at.slice(0,16).replace("T"," ")+" UTC":"";
+    setTime("as-of",state.as_of||"");
+    setTime("generated-at",state.generated_at||"","Generated ");
     el("series-count").textContent=state.series_count??"—";
     el("provider-count").textContent=state.source_count??"—";
     el("vintage-methods").textContent=Object.entries(state.vintage_methods||{}).map(function(p){return p[0].replace("_"," ")+" "+p[1];}).join(" · ")||"—";
@@ -148,13 +198,29 @@ async function load(){
     if(manifest.report)el("latest-report").href="./"+manifest.report.replace(/^\.\//,"");
     el("footer-version").textContent="As of "+(manifest.as_of||"—")+" · "+(manifest.history_basis||"");
   }catch(error){
-    el("run-status").textContent="Snapshot unavailable";
-    el("composite-cards").innerHTML='<div class="loading-card">The dashboard could not load its published data. '+safe(error.message)+'</div>';
-    el("history-chart").innerHTML='<div class="empty">No published history is currently available.</div>';
+    showUnavailable();
+  }finally{
+    setDashboardBusy(false);
   }
 }
+
+function setupCurrentSection(){
+  if(!("IntersectionObserver" in window))return;
+  const links=Array.from(document.querySelectorAll('.topbar nav a[href^="#"]'));
+  const observer=new IntersectionObserver(function(entries){
+    const visible=entries.filter(function(entry){return entry.isIntersecting;}).sort(function(a,b){return b.intersectionRatio-a.intersectionRatio;});
+    if(!visible.length)return;
+    links.forEach(function(link){
+      if(link.getAttribute("href")==="#"+visible[0].target.id)link.setAttribute("aria-current","location");
+      else link.removeAttribute("aria-current");
+    });
+  },{rootMargin:"-18% 0px -72% 0px",threshold:[0,.25,.5]});
+  ["overview","history","indicators","sources","reports"].forEach(function(id){const target=el(id);if(target)observer.observe(target);});
+}
+
 document.addEventListener("DOMContentLoaded",function(){
   el("reports-newer").addEventListener("click",function(){reportPage=Math.max(0,reportPage-1);renderReportPage();});
   el("reports-older").addEventListener("click",function(){reportPage+=1;renderReportPage();});
+  setupCurrentSection();
   load();
 });

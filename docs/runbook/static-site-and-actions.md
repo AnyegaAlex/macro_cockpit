@@ -7,6 +7,33 @@
 - `site/`: static HTML, CSS and JavaScript frontend. Generated `site/data/` and `site/reports/` are build outputs and are not committed.
 - `.github/workflows/ingest-and-publish.yml`: manual research build, gated scheduled workflow and Pages deployment.
 
+## Dashboard behaviour and accessibility
+
+The browser dashboard is implemented in `site/index.html`, `site/assets/site.css`
+and `site/assets/app.js`. It reads the static JSON/CSV outputs produced by the
+publisher; provider requests and database access remain server-side. The page
+provides a skip link, landmark navigation, accessible table headers, a data-table
+alternative for the composite chart, explicit snapshot failure states and a
+`noscript` panel with direct links to the latest report and snapshot exports.
+
+The top-bar status is a polite live region. Dynamic data containers expose
+`aria-busy` during initial loading. Provider health uses textual states as well
+as colour. If any of the five required JSON snapshot files fails to load, the
+current `Promise.all` loader displays an unavailable state for the dashboard
+rather than presenting a partial snapshot.
+
+The historical chart's data table contains the exact plotted observation dates
+and standardised composite values. The indicator table defines change as the
+move from the previous available observation, with units dependent on the
+indicator, and defines its Z-score as a rolling five-year measure of the
+transformed series. Alert exports do not currently carry a fired-at timestamp;
+the dashboard displays the affected series without implying a timestamp.
+
+See [dashboard accessibility and state behaviour](../dashboard/accessibility-and-state.md)
+for implementation details and the verification commands. Run the focused
+markup tests, JavaScript syntax check and dashboard rendering tests after changes
+to the static dashboard.
+
 ## Database migrations
 
 Apply the current Alembic head before using the worker or publisher. The current migration sequence is 0001 through 0006:
