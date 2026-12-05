@@ -11,6 +11,7 @@ The canonical implementation is on `main`. The current repository contains:
 - A canonical PostgreSQL schema with immutable observation rows, ingestion checkpoints and run/batch tracking.
 - Six configured provider integrations: FRED/ALFRED, Yahoo Finance, BIS, IMF, CFTC and OECD. IMF remains explicitly gated by provider approval and credentials.
 - A FRED/ALFRED adapter that preserves provider vintage dates, uses bounded vintage batches, and supports controlled DGS5/DGS10 and DFF ingestion scopes.
+- A CFTC adapter that identifies markets by contract code, combines historical market-name variants, and reconciles paginated responses before accepting the provider fetch.
 - A migrated macro research engine and a static, read-only research site built from the canonical observation store.
 - GitHub Actions workflows for CI, controlled research builds, backups and operational checks.
 
@@ -61,10 +62,10 @@ The registry currently defines six sources. Provider availability, permissions a
 | Yahoo Finance | Migrated adapter | First observed |
 | BIS | Migrated adapter | First observed |
 | IMF | Migrated adapter; explicit enablement and access approval required | First observed |
-| CFTC | Migrated adapter | First observed |
+| CFTC | Contract-code identity, market-name history consolidation and count-reconciled pagination; controlled production validation pending | First observed |
 | OECD | Migrated adapter | First observed |
 
-FRED-specific retrieval details, including DGS5/DGS10 batching and DFF's exceptional first vintage, are documented in [FRED / ALFRED source notes](docs/sources/fred.md).
+FRED-specific retrieval details, including DGS5/DGS10 batching and DFF's exceptional first vintage, are documented in [FRED / ALFRED source notes](docs/sources/fred.md). CFTC contract identity, historical name changes, completeness checks and point-in-time limitations are documented in [CFTC source notes](docs/sources/cftc.md).
 
 ## Local development
 
