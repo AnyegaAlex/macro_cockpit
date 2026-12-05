@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 from macro_engine.legacy_dashboard import CFTC_SERIES, CftcProvider, CftcSpec
 
 
@@ -84,7 +83,7 @@ def test_all_fourteen_registered_contracts_are_pinned_and_unique() -> None:
 def test_fetch_combines_market_name_changes_and_returns_all_fourteen_series() -> None:
     datasets: dict[str, list[dict[str, Any]]] = {"gpe5-46if": [], "72hh-3qpy": []}
     changed_codes = {"13874A", "067651", "085692"}
-    for index, spec in enumerate(CFTC_SERIES):
+    for spec in CFTC_SERIES:
         dataset = "gpe5-46if" if spec.report_type == "tff" else "72hh-3qpy"
         if spec.code in changed_codes:
             datasets[dataset].append(_row(spec, "2022-02-01", "HISTORICAL CONTRACT NAME"))
