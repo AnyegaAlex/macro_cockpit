@@ -23,6 +23,14 @@ on:
           - oecd
           - all
         default: fred
+      fred_series_scope:
+        description: "FRED ingestion scope (DGS5/DGS10 is an isolated controlled run)"
+        required: false
+        type: choice
+        options:
+          - all_fred_series
+          - dgs5_dgs10
+        default: all_fred_series
       publish:
         description: "Deploy the completed static dashboard to GitHub Pages"
         required: false
@@ -96,10 +104,27 @@ jobs:
         if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_ingestion == true) }}
         env:
           INGESTION_SOURCE: ${{ inputs.ingestion_source || 'fred' }}
+          FRED_SERIES_SCOPE: ${{ inputs.fred_series_scope || 'all_fred_series' }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "schedule" ] || [ "$INGESTION_SOURCE" = "all" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
             python -m app.main sync-all
+          elif [ "$INGESTION_SOURCE" = "all" ]; then
+            if [ "$FRED_SERIES_SCOPE" != "all_fred_series" ]; then
+              echo "::error::The DGS5/DGS10 scope requires ingestion_source=fred."
+              exit 1
+            fi
+            python -m app.main sync-all
+          elif [ "$INGESTION_SOURCE" = "fred" ]; then
+            if [ "$FRED_SERIES_SCOPE" = "dgs5_dgs10" ]; then
+              python -m app.main sync-fred --series DGS5 --series DGS10
+            else
+              python -m app.main sync-fred
+            fi
           else
+            if [ "$FRED_SERIES_SCOPE" != "all_fred_series" ]; then
+              echo "::error::The DGS5/DGS10 scope requires ingestion_source=fred."
+              exit 1
+            fi
             python -m app.main sync-all --source "$INGESTION_SOURCE"
           fi
 
