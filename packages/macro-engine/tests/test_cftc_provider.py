@@ -150,7 +150,7 @@ def test_short_page_before_expected_count_fails_closed() -> None:
         return original_get(url, params=params, headers=headers)
 
     http.get = inconsistent_get  # type: ignore[method-assign]
-    with pytest.raises(RuntimeError, match="incomplete page"):
+    with pytest.raises(RuntimeError, match="short page"):
         provider._fetch_rows("tff", (spec,), "test-run")
 
 
