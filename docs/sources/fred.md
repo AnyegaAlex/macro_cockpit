@@ -71,3 +71,15 @@ These scopes are for controlled operations. The scheduled `sync-all` path is not
 ## Fixtures and tests
 
 FRED fixtures under `apps/worker/tests/fixtures/fred/` are synthetic normalized response examples, not recordings of live provider payloads. Tests cover vintage discovery, bounded batching, wide-matrix normalization, pagination, retry behaviour, malformed responses, DGS sparse-page handling and DFF partition atomicity.
+
+## Attribution, licensing and use restrictions
+
+FRED rights are not uniform across series. Use the per-series suggested citation and original-source note. The current configured set has 83 series. A read-only metadata review on 2026-12-05 identified ten with copyright notices; the other 73 are not assigned a public-domain classification by this audit.
+
+Three configured series are tagged `Copyrighted: Pre-Approval Required`: `BAMLC0A0CM`, `BAMLH0A0HYM2` and `CSUSHPINSA`. The ICE BofA notes additionally state that the data are for internal use and require prior written permission for reproduction or third-party publication/distribution. The remaining seven copyright-notice series are tagged `Copyrighted: Citation Required`: `CHNGDPNQDSMEI`, `CLVMNACSCAB1GQEA19`, `JPNRGDPEXP`, `MICH`, `MORTGAGE30US`, `UMCSENT` and `VIXCLS`. These labels do not override the separate API terms or any original-source conditions.
+
+The current FRED API terms include restrictions on API use in connection with software/system or AI development and on storing, caching, archiving, providing stored content to third parties or incorporating content into a database/other medium. They also require a prominent non-endorsement notice and, for applications for other users, a link to and agreement with the API terms. These clauses may conflict with Macro Cockpit's architecture. Obtain written clarification and any necessary licences before public/commercial distribution; do not treat attribution as permission.
+
+The ten manually formatted series-level citation examples in the registry are provisional and must be checked against the exact Suggested Citation from each current FRED Cite tab before being represented as final citations. The other 73 series do not have a verified original-source classification or citation in this audit. The machine-readable source and series findings are in [`packages/series-registry/rights.json`](../../packages/series-registry/rights.json). The full status and evidence are in [the source-rights audit](../licensing/source-rights-audit.md).
+
+Official references: [FRED full terms](https://fred.stlouisfed.org/legal/terms/), [FRED API terms](https://fred.stlouisfed.org/docs/api/terms_of_use.html), [FRED citation guidance](https://fred.stlouisfed.org/help/graphs/share-my-fred-graph/cite/).

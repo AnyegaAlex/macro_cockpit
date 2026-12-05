@@ -37,3 +37,29 @@ th abbr{text-decoration:underline dotted;text-underline-offset:3px;cursor:help}
 .noscript-message a{color:var(--blue);text-decoration:underline;text-underline-offset:2px}
 @media(max-width:650px){section[id],.page-head[id]{scroll-margin-top:126px}.noscript-message{margin:16px;padding:16px}.noscript-message ul{display:block}.noscript-message li{margin:7px 0}.chart-data-details .table-wrap{max-height:300px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+.source-rights{border-top:1px solid var(--line);margin-top:12px;padding-top:10px;font-size:9px;color:#6f7e87}
+.source-rights>div{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.source-rights-status{font-size:8px;padding:3px 6px;background:#f6f0e5;color:#8a6737}
+.source-rights-status.status--success{background:var(--soft-green);color:var(--green)}
+.source-rights p{margin:6px 0;line-height:1.5}
+.source-rights a{color:var(--blue);text-decoration:underline;text-underline-offset:2px}
+.source-citations{margin-top:8px;border-top:1px solid #edf0f2;padding-top:7px}
+.source-citations summary{cursor:pointer;color:var(--blue);font-weight:700}
+.source-citations ul{padding-left:16px;margin:8px 0 0}
+.source-citations li{padding:8px 0;border-bottom:1px solid #edf0f2;overflow-wrap:anywhere}
+.source-citations li:last-child{border-bottom:0}
+.source-citations code{font-size:8px;color:#75838c}
+.source-citations p{overflow-wrap:anywhere}
+
+.source-required-notice,.required-source-notice{padding:8px 10px;background:#f6f0e5;border-left:2px solid var(--amber);color:#665536;overflow-wrap:anywhere}
+.source-required-notice{margin:7px 0;font-size:9px;line-height:1.5}
+.required-source-notice{font-size:10px;line-height:1.5;margin:8px 0}
+
+.series-rights-note{padding:7px 8px;background:#f6f0e5;color:#665536;font-size:9px;line-height:1.5}
+
+.source-provider-conditions{margin:8px 0;padding-top:7px;border-top:1px solid #edf0f2}
+.source-provider-conditions summary{cursor:pointer;color:var(--blue);font-weight:700}
+.source-provider-conditions p{padding:7px 8px;background:#f6f0e5;overflow-wrap:anywhere}
+.provider-use-conditions{margin:8px 0;padding:7px 9px;background:#f6f0e5;color:#665536}
+.provider-use-conditions summary{font-weight:700;cursor:pointer}
+.provider-use-conditions p{font-size:10px;line-height:1.5;margin:7px 0 0}

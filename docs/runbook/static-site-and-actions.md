@@ -34,6 +34,16 @@ for implementation details and the verification commands. Run the focused
 markup tests, JavaScript syntax check and dashboard rendering tests after changes
 to the static dashboard.
 
+## Data rights and public publication gate
+
+The static publisher resolves citations and rights from `packages/series-registry/rights.json` for the series actually included in the snapshot. It writes `data/source_attribution.json`, `data/publication_rights.json`, and rights/citation metadata into the macro-state, provider-health and composite-history outputs. Generated reports include a Data Sources and Citations section. The composite-history CSV has a companion `composites_history_metadata.json` file.
+
+Raw provider-level CSV/JSON export fails unless every included series has explicit publication approval and recorded evidence in the registry. Before persisting the data-bearing preview artifact, the workflow checks `data/publication_rights.json`. Because this repository is public and GitHub artifacts are available to repository readers, unresolved rights cause the preview upload to be skipped. A scheduled run or manual `publish=true` request fails when clearance is absent. The GitHub Pages deployment job performs a second check before it uploads the Pages artifact. Missing, incomplete or blocked manifests fail closed. With the current audited rights registry, no data-bearing workflow artifact or public deployment is cleared until permissions are reviewed and recorded.
+
+This is a publication, workflow-artifact and raw-export gate. It does not approve or block provider API access, automated collection, database storage, cache retention or internal processing. Those uses need separate provider-specific rights review. Do not interpret a successful research build or source citation as permission.
+
+See [source-rights audit](../licensing/source-rights-audit.md) and [rights registry and publication enforcement](../licensing/rights-registry.md) for current findings and the approval evidence format.
+
 ## Database migrations
 
 Apply the current Alembic head before using the worker or publisher. The current migration sequence is 0001 through 0006:
@@ -115,7 +125,7 @@ Manual dispatch inputs:
 
 For a controlled FRED run, set `run_ingestion=true`, `ingestion_source=fred`, and choose the intended FRED scope. Keep `publish=false` unless publication has been separately reviewed and explicitly approved. The `dgs5_dgs10` and `dff` scopes are manual controls; scheduled `sync-all` is not limited by them.
 
-The build job checks database and archive budgets before and after building. It uploads a 14-day preview artifact. That artifact is not the durable report archive: report HTML, macro-state JSON and build metadata are persisted in `research_snapshot`, then reconstructed into the site.
+The build job checks database and archive budgets before and after building. A 14-day data-bearing preview artifact is uploaded only when the source-rights manifest has cleared every included series. If rights are unresolved, a manual non-publishing build may succeed without an artifact; scheduled and requested public publication fail closed. The preview artifact is not the durable report archive: report HTML, macro-state JSON and build metadata are persisted in `research_snapshot`, then reconstructed into the site. Those underlying storage/retention activities remain subject to provider terms and are not cleared by the public publication gate.
 
 ## Publication boundary and important workflow limitation
 

@@ -78,3 +78,11 @@ Official references:
 The adapter implementation and automated tests establish contract-code selection, market-name consolidation, duplicate-date rejection, pagination, count reconciliation, and fail-closed handling for incomplete series.
 
 Production readiness still requires a controlled CFTC ingestion run and read-only database verification of all 14 series, including the restored histories. Do not infer production completeness from a successful code test or an API probe alone.
+
+## Attribution and commercial redistribution status
+
+The Data.gov COT catalogue identifies the dataset as public and unrestricted, but its licence field states only `Publicly accessible for viewing and download`. Its rights metadata references open-license requirements without naming a specific licence or explicitly setting out a commercial redistribution grant. This audit therefore does not treat the catalogue entry as proof of CC0/public-domain status or blanket commercial redistribution permission.
+
+A provisional recommended citation is `U.S. Commodity Futures Trading Commission, {TFF or Disaggregated report}, {official dataset URL}, accessed {date}`. This is an editorial template, not a confirmed CFTC-mandated citation string. Obtain confirmation of the licence, exact citation guidance and commercial redistribution rights for both Socrata datasets from the CFTC CDO (`questions@cftc.gov`) before public/commercial release. See [`packages/series-registry/rights.json`](../../packages/series-registry/rights.json) and [the source-rights audit](../licensing/source-rights-audit.md).
+
+Official references: [CFTC COT catalogue metadata](https://catalog.data.gov/dataset/commitments-of-traders), [CFTC COT reports](https://www.cftc.gov/MarketReports/CommitmentsofTraders/index.htm).

@@ -140,7 +140,27 @@ jobs:
       - name: Check database and research archive budgets after build
         run: python -m app.main cost-check
 
+      - name: Check rights before persisting the preview artifact
+        id: preview-rights
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUBLISH_REQUESTED: ${{ inputs.publish || false }}
+        run: |
+          if python scripts/ops/check_publication_rights.py site/data/publication_rights.json > "$RUNNER_TEMP/publication-rights-check.log" 2>&1; then
+            cat "$RUNNER_TEMP/publication-rights-check.log"
+            echo "cleared=true" >> "$GITHUB_OUTPUT"
+          else
+            sed 's/^::error::/::warning::/' "$RUNNER_TEMP/publication-rights-check.log"
+            echo "cleared=false" >> "$GITHUB_OUTPUT"
+            if [ "$EVENT_NAME" = "schedule" ] || [ "$PUBLISH_REQUESTED" = "true" ]; then
+              echo "::error::A scheduled or requested public publication cannot proceed without source-rights clearance."
+              exit 1
+            fi
+            echo "::warning::Source rights are unresolved. The research build completed, but no data-bearing preview artifact will be retained in this public repository."
+          fi
+
       - name: Upload preview artifact
+        if: ${{ steps.preview-rights.outputs.cleared == 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: macro-cockpit-site-preview
@@ -164,11 +184,17 @@ jobs:
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v6
 
+      - name: Checkout publication gate
+        uses: actions/checkout@v7
+
       - name: Download built site artifact
         uses: actions/download-artifact@v8
         with:
           name: macro-cockpit-site-preview
           path: site/
+
+      - name: Enforce source rights before public deployment
+        run: python scripts/ops/check_publication_rights.py site/data/publication_rights.json
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5

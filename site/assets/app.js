@@ -2,6 +2,13 @@
 const el = (id) => document.getElementById(id);
 const fmt = (n, digits=2) => Number.isFinite(Number(n)) ? Number(n).toFixed(digits) : "—";
 const safe = (value) => String(value ?? "—").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+const safeHttpHref = (value) => {
+  const url = String(value || "");
+  return /^https?:\/\//i.test(url) ? safe(url) : "";
+};
+const friendlyRightsStatus = (value) => String(value || "not reviewed")
+  .replace(/^blocked_pending_/, "Review pending: ")
+  .replace(/_/g, " ");
 const labels = {GROWTH:"Growth",INFLATION:"Inflation",LIQUIDITY:"Liquidity",RISK:"Risk",USD:"US dollar",CURVE:"Yield curve",LABOR:"Labor",HOUSING:"Housing"};
 const colours = {GROWTH:"#315f7c",INFLATION:"#b56a43",LIQUIDITY:"#54836f",RISK:"#a44b45",USD:"#8874a2",CURVE:"#ad873d",LABOR:"#5f8090",HOUSING:"#82926a"};
 const BUSY_IDS = ["composite-cards","history-chart","changes-body","alerts-list","source-grid","report-history"];
@@ -99,6 +106,7 @@ function renderAlerts(items){
 
 function renderSources(payload){
   const root=el("source-grid"),providers=payload&&payload.providers||{},names={fred:"FRED / ALFRED",yahoo:"Yahoo Finance",bis:"BIS",imf:"IMF",cftc:"CFTC",oecd:"OECD"};
+  const rights=payload&&payload.rights||{},rightsProviders=rights.providers||{},rightsSeries=rights.series||[];
   const items=Object.entries(providers);el("provider-count").textContent=items.length;
   if(!items.length){root.innerHTML='<div class="empty">No provider coverage was reported.</div>';return;}
   root.innerHTML=items.map(function(pair){
@@ -115,7 +123,35 @@ function renderSources(payload){
     const lastRun=v.last_run_finished_at||v.last_run_started_at;
     const runTime=lastRun?String(lastRun).slice(0,16).replace("T"," "):"";
     const runMeta=lastRun?('Last run <time datetime="'+safe(lastRun)+'">'+safe(runTime)+' UTC</time> · '+safe(v.rows_inserted||0)+' inserted') : "No ingestion run recorded";
-    return '<article class="source-card"><div class="source-card-top"><strong>'+safe(name)+'</strong><span class="source-status status--'+tone+'">'+safe(status)+'</span></div><div class="source-count">'+safe(v.series)+' <small>series</small></div><div class="source-breakdown"><span class="fresh">'+safe(v.fresh)+' fresh</span><span>'+safe(v.aging)+' aging</span><span class="stale">'+safe(v.stale)+' stale</span></div><div class="source-last-run">'+runMeta+'</div></article>';
+    const policy=rightsProviders[id]||{};
+    const citations=rightsSeries.filter(function(item){return item.source_id===id;});
+    const rightsLabel=policy.release_cleared===true?"Cleared for publication":"Not cleared for publication";
+    const licenseName=safe(policy.license_name||"Licence not identified");
+    const rightsTone=policy.release_cleared===true?"success":"warning";
+    const termsLinks=(policy.terms_urls||[policy.terms_url]).filter(Boolean).map(function(url,index){
+      const href=safeHttpHref(url);
+      return href?'<a href="'+href+'" target="_blank" rel="noopener noreferrer">Official terms '+(index+1)+'</a>':"";
+    }).filter(Boolean).join(" · ");
+    const requiredNotice=policy.required_notice?'<p class="source-required-notice">'+safe(policy.required_notice)+'</p>':"";
+    const citationRows=citations.map(function(item){
+      const seriesName=safe(item.series_name||item.series_id);
+      const seriesId=safe(item.series_id);
+      const sourceHref=safeHttpHref(item.series_reference_url||item.source_url);
+      const sourceLink=sourceHref?'<a href="'+sourceHref+'" target="_blank" rel="noopener noreferrer">Series source</a>':"";
+      const restrictionParts=[item.additional_rightsholder,item.copyright_classification,item.additional_restrictions].filter(Boolean);
+      const restrictions=restrictionParts.length?'<p class="series-rights-note">Series-level rights: '+safe(restrictionParts.join("; "))+'</p>':"";
+      return '<li><strong>'+seriesName+'</strong> <code>'+seriesId+'</code><p>'+safe(item.citation_text||"Citation not available")+'</p><small>Citation: '+safe(friendlyRightsStatus(item.citation_status))+' · Rights: '+safe(friendlyRightsStatus(item.operational_release_gate))+'</small>'+restrictions+(sourceLink?'<p>'+sourceLink+'</p>':"")+'</li>';
+    }).join("");
+    const conditions=[
+      ["Automated access",policy.automated_access_status],
+      ["Storage / archiving",policy.storage_archiving_status],
+      ["Software / AI development",policy.ai_or_software_development_status],
+    ].filter(function(item){return item[1];});
+    const conditionRows=conditions.map(function(item){return '<p><b>'+safe(item[0])+':</b> '+safe(friendlyRightsStatus(item[1]))+'</p>';}).join("");
+    const providerRestrictions=policy.additional_provider_restrictions?'<details class="source-provider-conditions"><summary>Provider-specific conditions</summary><p>'+safe(policy.additional_provider_restrictions)+'</p></details>':"";
+    const requiredDisclosures=(policy.transformation_disclosure_required||policy.downstream_terms_notice_required)?'<p class="source-required-notice">'+(policy.transformation_disclosure_required?'Provider requires disclosure of transformations. ':'')+(policy.downstream_terms_notice_required?'Provider requires downstream users to receive its terms.':'')+'</p>':"";
+    const rightsDetails=rights.registry_version?'<div class="source-rights"><div><strong>Publication rights</strong> <span class="source-rights-status status--'+rightsTone+'">'+rightsLabel+'</span></div><p><b>Licence / terms:</b> '+licenseName+'</p><p><b>Commercial use:</b> '+safe(friendlyRightsStatus(policy.commercial_use_status||"Not reviewed"))+'</p><p><b>Redistribution:</b> '+safe(friendlyRightsStatus(policy.redistribution_status||"Not reviewed"))+'</p><p><b>Attribution:</b> '+safe(friendlyRightsStatus(policy.citation_requirement||"Not reviewed"))+'</p>'+conditionRows+(termsLinks?'<p>'+termsLinks+'</p>':"")+requiredNotice+requiredDisclosures+providerRestrictions+'<details class="source-citations"><summary>Series citations and rights ('+citations.length+')</summary>'+(citationRows?'<ul>'+citationRows+'</ul>':'<p>No series from this provider are present in the current snapshot.</p>')+'</details></div>':'<div class="source-rights"><strong>Rights metadata unavailable</strong></div>';
+    return '<article class="source-card"><div class="source-card-top"><strong>'+safe(name)+'</strong><span class="source-status status--'+tone+'">'+safe(status)+'</span></div><div class="source-count">'+safe(v.series)+' <small>series</small></div><div class="source-breakdown"><span class="fresh">'+safe(v.fresh)+' fresh</span><span>'+safe(v.aging)+' aging</span><span class="stale">'+safe(v.stale)+' stale</span></div><div class="source-last-run">'+runMeta+'</div>'+rightsDetails+'</article>';
   }).join("");
 }
 

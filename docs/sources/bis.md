@@ -44,3 +44,11 @@ BIS statistics and API terms require attribution and restrict how BIS data may b
 - No weekend observations remained; dates were unique within each series.
 - Automated provider tests cover missing statuses, malformed values, index reconciliation, duplicate dates, country mismatch, insufficient history, cache versioning and all-or-nothing provider results.
 - These checks do not constitute a production ingestion validation. No Neon writes or production BIS run are authorized by this audit/PR.
+
+## Attribution and commercial-use condition
+
+BIS statistics must be attributed to BIS when reproduced, must not imply BIS endorsement or affiliation, and may be used in a commercial publication/product only where their inclusion does not result in an additional charge to subscribers or other users. The API is provided as-is and may be suspended.
+
+Because Macro Cockpit may be distributed through a paid subscription, the commercial no-additional-charge condition needs review against the actual subscription and feature model. The seven configured BIS series are therefore marked conditional and blocked from public/commercial release pending pricing/use-model clarification. See [`packages/series-registry/rights.json`](../../packages/series-registry/rights.json) and [the source-rights audit](../licensing/source-rights-audit.md).
+
+Official reference: [BIS Data Portal legal terms](https://data.bis.org/help/legal).

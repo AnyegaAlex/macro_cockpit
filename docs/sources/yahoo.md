@@ -29,3 +29,13 @@ This is system knowledge history, not Yahoo's original publication timestamp or 
 A read-only live probe of all 14 configured symbols returned ten-year chart responses with at least 2,442 usable observations per symbol. The probe identified a UTC-date mismatch on `^AXJO`: 632 of 1,266 usable five-year observations had a UTC date different from the Sydney trading date. The adapter now converts to exchange-local dates and deduplicates same-session timestamps.
 
 The public chart endpoint is not treated as a contractual feed with a guaranteed availability, completeness or redistribution licence. Production use still requires review of Yahoo's applicable terms, permitted use and redistribution rights. Live API validation is not equivalent to a completed controlled ingestion or database verification. Provider production status must remain pending until a controlled Yahoo run and read-only database checks are completed.
+
+## Attribution, licensing and redistribution
+
+The 14 configured Yahoo Finance symbols are currently blocked from public/commercial data redistribution pending written permission. Yahoo's public Terms of Service require express prior permission for automated data collection and restrict commercial reuse unless specifically permitted. Yahoo Finance help says information displayed or supplied by Yahoo Finance must not be redistributed and lists upstream providers for several market-data categories.
+
+The current chart endpoint is not a contracted commercial market-data feed. Upstream exchange, index and vendor rights have not been mapped and cleared for each symbol. A Yahoo attribution line does not grant permission to automate extraction, store history or redistribute the data. For users in Kenya, confirm the Middle East and Africa regional terms and the exact Yahoo contracting entity.
+
+The per-symbol review state is recorded in [`packages/series-registry/rights.json`](../../packages/series-registry/rights.json). Public/commercial use remains blocked pending a written Yahoo data licence and upstream rights review. See [the source-rights audit](../licensing/source-rights-audit.md).
+
+Official references: [Yahoo Terms of Service](https://legal.yahoo.com/xw/en/yahoo/terms/otos/index.html), [Yahoo Finance exchanges and data providers](https://help.yahoo.com/kb/finance/article-exchanges-data-delays-sln2310.html).
