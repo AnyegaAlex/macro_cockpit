@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Iterable, Protocol, Sequence
+from typing import Any, Callable, ClassVar, Iterable, Protocol, Sequence
 import numpy as np
 import pandas as pd
 import requests
@@ -1173,7 +1173,7 @@ class CftcProvider(_ScrubMixin):
     name = "cftc"
     BASE = "https://publicreporting.cftc.gov/resource"
     PAGE_SIZE = 50_000
-    _DATASET_IDS: dict[str, str] = {"tff": "gpe5-46if", "disagg": "72hh-3qpy"}
+    _DATASET_IDS: ClassVar[dict[str, str]] = {"tff": "gpe5-46if", "disagg": "72hh-3qpy"}
 
     def __init__(self, http: HttpClient, cache: Cache,
                  specs: Sequence[CftcSpec], cache_ttl: dict[str, int],
@@ -1271,7 +1271,9 @@ class CftcProvider(_ScrubMixin):
             try:
                 page = response.json()
             except ValueError as exc:
-                raise RuntimeError(f"{report_type}: invalid Socrata JSON at offset {offset}") from exc
+                raise RuntimeError(
+                    f"{report_type}: invalid Socrata JSON at offset {offset}"
+                ) from exc
             if not isinstance(page, list) or not page:
                 raise RuntimeError(
                     f"{report_type}: incomplete page at offset {offset}; "
