@@ -256,6 +256,31 @@ async def test_production_sparse_vintage_response_skips_unchanged_rows(
 
 
 @pytest.mark.parametrize("series_code", ["DGS5", "DGS10"])
+async def test_vintage_with_only_unchanged_rows_is_not_valid_empty_batch(
+    make_client: Factory, series_code: str
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/vintagedates"):
+            return httpx.Response(200, json=_vintages_response(["2006-02-07"]))
+        return httpx.Response(
+            200,
+            json=_matrix_response(
+                [{"date": "1983-01-03"}, {"date": "1983-01-04"}],
+            ),
+        )
+
+    source = _source(make_client(handler))
+    batches = [batch async for batch in source.iter_batches(series_code)]
+    parsed = source.parse(series_code, await batches[0].fetch())
+
+    assert parsed.rows == ()
+    assert parsed.rows_fetched == 0
+    assert parsed.valid_empty_response is False
+    with pytest.raises(DataValidationError, match="no usable observations"):
+        source.validate(series_code, parsed, TODAY)
+
+
+@pytest.mark.parametrize("series_code", ["DGS5", "DGS10"])
 async def test_production_placeholder_sentinel_is_accepted_as_empty_vintage(
     make_client: Factory, series_code: str
 ) -> None:
