@@ -161,6 +161,7 @@ async def test_incomplete_run_resumes_only_incomplete_series(
     engine: AsyncEngine, make_client: Factory, run_status: str
 ) -> None:
     detail = {
+        "requested_series": ["fred.PAYEMS", "fred.UNRATE"],
         "series": [
             {
                 "series_id": "fred.PAYEMS",
@@ -171,7 +172,7 @@ async def test_incomplete_run_resumes_only_incomplete_series(
                 "rows_inserted": 6,
                 "error": None,
             }
-        ]
+        ],
     }
     async with engine.begin() as conn:
         await sync_registry(conn, REGISTRY)
@@ -208,6 +209,162 @@ async def test_incomplete_run_resumes_only_incomplete_series(
     assert requested_codes == ["UNRATE"]
     assert [result.series_id for result in summary.results] == ["fred.PAYEMS", "fred.UNRATE"]
     assert await _scalar(engine, "SELECT count(*) FROM ingestion_run") == 1
+
+
+async def test_explicit_subset_does_not_resume_legacy_provider_run(
+    engine: AsyncEngine, make_client: Factory
+) -> None:
+    """A count-matching legacy run has unknown scope and must not capture a subset run."""
+    async with engine.begin() as conn:
+        await sync_registry(conn, REGISTRY)
+        legacy_run_id = (
+            await conn.execute(
+                text(
+                    "INSERT INTO ingestion_run "
+                    "(source_id, series_requested, detail, status, finished_at) "
+                    "VALUES ('fred', 2, CAST(:detail AS jsonb), 'failed', now()) "
+                    "RETURNING run_id"
+                ),
+                {
+                    "detail": json.dumps(
+                        {
+                            "series": [
+                                {
+                                    "series_id": "fred.PAYEMS",
+                                    "status": "succeeded",
+                                    "rows_fetched": 6,
+                                    "rows_skipped_missing": 0,
+                                    "rows_skipped_future": 0,
+                                    "rows_inserted": 6,
+                                    "error": None,
+                                }
+                            ]
+                        }
+                    )
+                },
+            )
+        ).scalar_one()
+
+    summary = await run_source_sync(
+        engine, _source(make_client, _handler), REGISTRY, requested=["PAYEMS"], today=TODAY
+    )
+
+    assert summary.status == "succeeded"
+    assert summary.run_id != legacy_run_id
+    assert [result.series_id for result in summary.results] == ["fred.PAYEMS"]
+    async with engine.connect() as conn:
+        legacy_detail = (
+            await conn.execute(
+                text("SELECT detail FROM ingestion_run WHERE run_id = :run_id"),
+                {"run_id": legacy_run_id},
+            )
+        ).scalar_one()
+        new_run = (
+            await conn.execute(
+                text("SELECT series_requested, detail FROM ingestion_run WHERE run_id = :run_id"),
+                {"run_id": summary.run_id},
+            )
+        ).one()
+
+    assert "requested_series" not in legacy_detail
+    assert new_run.series_requested == 1
+    assert new_run.detail["requested_series"] == ["fred.PAYEMS"]
+    assert [item["series_id"] for item in new_run.detail["series"]] == ["fred.PAYEMS"]
+
+
+async def test_explicit_subset_does_not_resume_a_different_recorded_scope(
+    engine: AsyncEngine, make_client: Factory
+) -> None:
+    """A previously recorded wider scope is isolated from a later subset request."""
+    async with engine.begin() as conn:
+        await sync_registry(conn, REGISTRY)
+        wider_run_id = (
+            await conn.execute(
+                text(
+                    "INSERT INTO ingestion_run "
+                    "(source_id, series_requested, detail, status, finished_at) "
+                    "VALUES ('fred', 2, CAST(:detail AS jsonb), 'failed', now()) "
+                    "RETURNING run_id"
+                ),
+                {
+                    "detail": json.dumps(
+                        {
+                            "requested_series": ["fred.PAYEMS", "fred.UNRATE"],
+                            "series": [],
+                        }
+                    )
+                },
+            )
+        ).scalar_one()
+
+    summary = await run_source_sync(
+        engine, _source(make_client, _handler), REGISTRY, requested=["PAYEMS"], today=TODAY
+    )
+
+    assert summary.status == "succeeded"
+    assert summary.run_id != wider_run_id
+    assert [result.series_id for result in summary.results] == ["fred.PAYEMS"]
+    assert await _scalar(engine, "SELECT count(*) FROM ingestion_run") == 2
+
+
+async def test_explicit_scope_resumes_only_an_exact_scope_match(
+    engine: AsyncEngine, make_client: Factory
+) -> None:
+    """An interrupted two-series run is resumed only by the same two-series request."""
+    detail = {
+        "requested_series": ["fred.PAYEMS", "fred.UNRATE"],
+        "series": [
+            {
+                "series_id": "fred.PAYEMS",
+                "status": "succeeded",
+                "rows_fetched": 6,
+                "rows_skipped_missing": 0,
+                "rows_skipped_future": 0,
+                "rows_inserted": 6,
+                "error": None,
+            }
+        ],
+    }
+    async with engine.begin() as conn:
+        await sync_registry(conn, REGISTRY)
+        run_id = (
+            await conn.execute(
+                text(
+                    "INSERT INTO ingestion_run "
+                    "(source_id, series_requested, detail, status) "
+                    "VALUES ('fred', 2, CAST(:detail AS jsonb), 'failed') RETURNING run_id"
+                ),
+                {"detail": json.dumps(detail)},
+            )
+        ).scalar_one()
+
+    requested_codes: list[str] = []
+
+    def tracking_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/vintagedates"):
+            requested_codes.append(request.url.params["series_id"])
+        return _handler(request)
+
+    summary = await run_source_sync(
+        engine,
+        _source(make_client, tracking_handler),
+        REGISTRY,
+        requested=["PAYEMS", "UNRATE"],
+        today=TODAY,
+        max_concurrency=2,
+    )
+
+    assert summary.run_id == run_id
+    assert summary.status == "succeeded"
+    assert requested_codes == ["UNRATE"]
+    async with engine.connect() as conn:
+        run_count = await conn.scalar(text("SELECT count(*) FROM ingestion_run"))
+        saved_scope = await conn.scalar(
+            text("SELECT detail->'requested_series' FROM ingestion_run WHERE run_id = :run_id"),
+            {"run_id": run_id},
+        )
+    assert run_count == 1
+    assert saved_scope == ["fred.PAYEMS", "fred.UNRATE"]
 
 
 async def test_second_run_is_idempotent(engine: AsyncEngine, make_client: Factory) -> None:

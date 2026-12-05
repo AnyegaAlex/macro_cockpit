@@ -82,36 +82,60 @@ def _restore_results(detail: object) -> dict[str, SeriesResult]:
 
 
 async def _open_or_resume_run(
-    engine: AsyncEngine, source_id: str, series_requested: int
+    engine: AsyncEngine,
+    source_id: str,
+    requested_series: Sequence[str],
+    *,
+    allow_legacy_full_run_resume: bool,
 ) -> tuple[int, dict[str, SeriesResult]]:
-    """Resume the latest interrupted or partially failed provider run, otherwise create one."""
+    """Resume only a run with the same persisted series scope, otherwise create one."""
+    scope = sorted(requested_series)
     async with engine.begin() as conn:
-        existing = (
+        candidates = (
             await conn.execute(
                 text(
                     """
-                    SELECT run_id, detail
+                    SELECT run_id, series_requested, detail
                     FROM ingestion_run
                     WHERE source_id = :source_id AND status IN ('running', 'failed')
                     ORDER BY started_at DESC
-                    LIMIT 1
                     """
                 ),
                 {"source_id": source_id},
             )
-        ).first()
-        if existing is not None:
-            return int(existing.run_id), _restore_results(existing.detail)
+        ).all()
+        for candidate in candidates:
+            detail = candidate.detail if isinstance(candidate.detail, dict) else {}
+            persisted_scope = detail.get("requested_series")
+            if isinstance(persisted_scope, list):
+                if sorted(str(item) for item in persisted_scope) != scope:
+                    continue
+            elif not (
+                allow_legacy_full_run_resume and int(candidate.series_requested) == len(scope)
+            ):
+                # Older runs did not record their exact scope. Only the default full
+                # provider run can safely retain the historical count-based behaviour.
+                continue
 
+            restored = _restore_results(detail)
+            if not set(restored).issubset(scope):
+                continue
+            return int(candidate.run_id), restored
+
+        new_run_detail = json.dumps({"requested_series": scope, "series": []})
         result = await conn.execute(
             text(
                 """
-                INSERT INTO ingestion_run (source_id, series_requested)
-                VALUES (:source_id, :series_requested)
+                INSERT INTO ingestion_run (source_id, series_requested, detail)
+                VALUES (:source_id, :series_requested, CAST(:detail AS jsonb))
                 RETURNING run_id
                 """
             ),
-            {"source_id": source_id, "series_requested": series_requested},
+            {
+                "source_id": source_id,
+                "series_requested": len(scope),
+                "detail": new_run_detail,
+            },
         )
         return int(result.scalar_one()), {}
 
@@ -252,10 +276,18 @@ async def _fail_batch(
 
 
 async def _persist_progress(
-    engine: AsyncEngine, run_id: int, results: Sequence[SeriesResult]
+    engine: AsyncEngine,
+    run_id: int,
+    requested_series: Sequence[str],
+    results: Sequence[SeriesResult],
 ) -> None:
-    """Persist each completed series so a terminated runner can resume safely."""
-    detail = json.dumps({"series": [asdict(result) for result in results]})
+    """Persist the immutable run scope and completed series for safe recovery."""
+    detail = json.dumps(
+        {
+            "requested_series": sorted(requested_series),
+            "series": [asdict(result) for result in results],
+        }
+    )
     async with engine.begin() as conn:
         await conn.execute(
             text("UPDATE ingestion_run SET detail = CAST(:detail AS jsonb) WHERE run_id = :run_id"),
@@ -263,10 +295,20 @@ async def _persist_progress(
         )
 
 
-async def _close_run(engine: AsyncEngine, summary: RunSummary, source_id: str) -> None:
+async def _close_run(
+    engine: AsyncEngine,
+    summary: RunSummary,
+    source_id: str,
+    requested_series: Sequence[str],
+) -> None:
     failures = [r for r in summary.results if r.status == "failed"]
     error = "; ".join(f"{r.series_id}: {r.error}" for r in failures)[:_MAX_ERROR_CHARS] or None
-    detail = json.dumps({"series": [asdict(r) for r in summary.results]})
+    detail = json.dumps(
+        {
+            "requested_series": sorted(requested_series),
+            "series": [asdict(r) for r in summary.results],
+        }
+    )
     async with engine.begin() as conn:
         await conn.execute(
             text(
@@ -485,7 +527,13 @@ async def run_source_sync(
     series_list = select_series(registry, source.source_id, requested)
     async with engine.begin() as conn:
         await sync_registry(conn, registry)
-    run_id, results_by_id = await _open_or_resume_run(engine, source.source_id, len(series_list))
+    requested_series = [item.series_id for item in series_list]
+    run_id, results_by_id = await _open_or_resume_run(
+        engine,
+        source.source_id,
+        requested_series,
+        allow_legacy_full_run_resume=requested is None,
+    )
     semaphore = asyncio.Semaphore(max_concurrency)
     progress_lock = asyncio.Lock()
 
@@ -522,7 +570,7 @@ async def run_source_sync(
                 for item in series_list
                 if item.series_id in results_by_id
             ]
-            await _persist_progress(engine, run_id, ordered)
+            await _persist_progress(engine, run_id, requested_series, ordered)
 
     await asyncio.gather(*(process(series) for series in series_list))
     ordered_results = [
@@ -533,7 +581,7 @@ async def run_source_sync(
         status="failed" if any(r.status == "failed" for r in ordered_results) else "succeeded",
         results=ordered_results,
     )
-    await _close_run(engine, summary, source.source_id)
+    await _close_run(engine, summary, source.source_id, requested_series)
     logger.info(
         "run finished",
         extra={"run_id": run_id, "status": summary.status, "series": len(summary.results)},
