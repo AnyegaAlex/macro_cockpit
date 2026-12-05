@@ -50,7 +50,7 @@
       </section>
     </div>
     <section class="section-block" id="sources" aria-labelledby="sources-heading">
-      <div class="section-heading"><div><span class="section-kicker">05 / DATA QUALITY</span><h2 id="sources-heading">Provider coverage</h2></div><p>Freshness is measured against each series' expected frequency.</p></div>
+      <div class="section-heading"><div><span class="section-kicker">05 / DATA QUALITY</span><h2 id="sources-heading">Provider coverage</h2></div><p>Freshness and publication rights are shown separately. Attribution does not itself grant permission to store or redistribute data.</p></div>
       <div class="source-grid" id="source-grid" aria-busy="true"><div class="loading-card">Loading provider status…</div></div>
       <div class="panel provenance-panel"><h3 class="provenance-title">Vintage and availability semantics</h3><div class="provenance-grid">
         <div><b>Provider vintage</b><p>The source supplies a revision or real-time date. FRED/ALFRED observations use the provider's <code>realtime_start</code>.</p></div>
@@ -68,8 +68,8 @@
           <span id="reports-page" role="status" aria-live="polite" aria-atomic="true">Showing 0 reports</span>
           <button type="button" id="reports-older" disabled>Older</button>
         </div>
-        <div class="download-row inside"><span>Snapshot exports</span><a href="./data/macro_state.json" download>Macro state JSON <span aria-hidden="true">↓</span></a><a href="./data/provider_health.json" download>Provider health JSON <span aria-hidden="true">↓</span></a></div>
-        <div class="download-row inside" id="raw-series-downloads" hidden><span>Provider-level series (redistribution approved)</span><a href="./data/series_latest.csv" download>Latest series CSV <span aria-hidden="true">↓</span></a><a href="./data/series_latest.json" download>Latest series JSON <span aria-hidden="true">↓</span></a></div>
+        <div class="download-row inside"><span>Snapshot exports</span><a href="./data/macro_state.json" download>Macro state JSON <span aria-hidden="true">↓</span></a><a href="./data/provider_health.json" download>Provider health JSON <span aria-hidden="true">↓</span></a><a href="./data/source_attribution.json" download>Source attribution JSON <span aria-hidden="true">↓</span></a><a href="./data/publication_rights.json" download>Publication rights JSON <span aria-hidden="true">↓</span></a><a href="./data/composites_history_metadata.json" download>History metadata JSON <span aria-hidden="true">↓</span></a></div>
+        <div class="download-row inside" id="raw-series-downloads" hidden><span>Provider-level series (redistribution approved)</span><a href="./data/series_latest.csv" download>Latest series CSV <span aria-hidden="true">↓</span></a><a href="./data/series_latest.json" download>Latest series JSON <span aria-hidden="true">↓</span></a><a href="./data/series_latest_metadata.json" download>Series metadata JSON <span aria-hidden="true">↓</span></a></div>
       </div>
     </section>
     <footer class="footer"><div class="footer-brand"><span class="brand-mark" aria-hidden="true">MC</span><span><strong>MACRO COCKPIT</strong><small>GLOBAL MACRO INTELLIGENCE</small></span></div><p>Research and data visualisation only. Not investment advice or a recommendation to buy or sell any instrument.</p><small id="footer-version">Snapshot metadata unavailable</small></footer>
@@ -78,7 +78,7 @@
     <section class="noscript-message" aria-labelledby="noscript-heading">
       <h2 id="noscript-heading">JavaScript is required for the interactive dashboard</h2>
       <p>The dashboard could not load interactive charts, provider status or report navigation. You can still open the latest report and download the published snapshot files directly.</p>
-      <ul><li><a href="./reports/latest.html">Latest research report</a></li><li><a href="./data/macro_state.json">Macro state JSON</a></li><li><a href="./data/provider_health.json">Provider health JSON</a></li><li><a href="./data/composites_history.csv">Composite history CSV</a></li><li><a href="./data/composites_history.json">Composite history JSON</a></li></ul>
+      <ul><li><a href="./reports/latest.html">Latest research report</a></li><li><a href="./data/macro_state.json">Macro state JSON</a></li><li><a href="./data/provider_health.json">Provider health JSON</a></li><li><a href="./data/source_attribution.json">Source attribution JSON</a></li><li><a href="./data/publication_rights.json">Publication rights JSON</a></li><li><a href="./data/composites_history_metadata.json">Composite history metadata JSON</a></li><li><a href="./data/composites_history.csv">Composite history CSV</a></li><li><a href="./data/composites_history.json">Composite history JSON</a></li></ul>
     </section>
   </noscript>
 </body>

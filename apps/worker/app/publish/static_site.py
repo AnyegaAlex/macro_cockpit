@@ -9,8 +9,10 @@ import logging
 import math
 from collections import defaultdict
 from datetime import UTC, date, datetime, time
+from html import escape as html_escape
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from macro_engine.legacy_dashboard import (
     COMPOSITES,
@@ -38,6 +40,12 @@ from macro_engine.legacy_dashboard import (
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.licensing.rights import (
+    build_attribution_manifest,
+    build_provider_rights_summary,
+    load_rights_registry,
+    require_publication_clearance,
+)
 from app.publish.snapshot_archive import store_and_materialize_report_history
 
 logger = logging.getLogger(__name__)
@@ -125,6 +133,7 @@ async def load_vintage_series(
             transform, pp_change = transforms.get(legacy_id, ("level", False))
             metadata[legacy_id] = {
                 "series_id": str(row["series_id"]),
+                "legacy_id": legacy_id,
                 "source_id": str(row["source_id"]),
                 "source_code": str(row["source_code"]),
                 "name": str(row["name"]),
@@ -161,6 +170,7 @@ async def load_vintage_series(
                     key: meta[key]
                     for key in (
                         "series_id",
+                        "legacy_id",
                         "source_id",
                         "source_code",
                         "name",
@@ -168,6 +178,7 @@ async def load_vintage_series(
                         "frequency",
                         "category",
                         "vintage_method",
+                        "transform",
                     )
                 },
                 "observation_date": observation_date.isoformat(),
@@ -272,6 +283,224 @@ def _reports_index(output_dir: Path) -> list[dict[str, Any]]:
     return result[:500]
 
 
+def _safe_http_url(value: Any) -> str | None:
+    """Return a link target only for absolute HTTP(S) URLs."""
+    candidate = str(value or "").strip()
+    try:
+        parsed = urlsplit(candidate)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return None
+    return candidate
+
+
+def _append_report_attribution(report_path: Path, attribution: dict[str, Any]) -> None:
+    """Append a generated source/citation and rights section to a standalone report."""
+    if not report_path.exists():
+        raise FileNotFoundError(f"report does not exist: {report_path}")
+    html = report_path.read_text(encoding="utf-8")
+    marker = '<section id="data-sources-and-citations"'
+    if marker in html:
+        html = html.split(marker, 1)[0] + "</body></html>"
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for item in attribution.get("series", []):
+        grouped[str(item.get("source_id") or "unknown")].append(item)
+    provider_meta = {str(item.get("source_id")): item for item in attribution.get("providers", [])}
+    rows: list[str] = []
+    for source_id, items in sorted(grouped.items()):
+        meta = provider_meta.get(source_id, {})
+        provider_name = html_escape(str(meta.get("provider_name") or source_id))
+        rows.append(
+            '<details class="data-source-group"><summary>'
+            + provider_name
+            + f" ({len(items)} series)</summary>"
+        )
+        required_notice = meta.get("required_notice")
+        if required_notice:
+            rows.append(
+                '<p class="required-source-notice">' + html_escape(str(required_notice)) + "</p>"
+            )
+        provider_restrictions = meta.get("additional_provider_restrictions")
+        provider_conditions = [
+            ("Automated access", meta.get("automated_access_status")),
+            ("Storage / archiving", meta.get("storage_archiving_status")),
+            ("Software / AI development", meta.get("ai_or_software_development_status")),
+        ]
+        provider_conditions_html = "".join(
+            "<li><strong>"
+            + html_escape(label)
+            + ":</strong> "
+            + html_escape(str(value).replace("_", " "))
+            + "</li>"
+            for label, value in provider_conditions
+            if value
+        )
+        if provider_restrictions or provider_conditions_html:
+            rows.append(
+                '<details class="provider-use-conditions">'
+                "<summary>Provider use conditions</summary>"
+                + ("<ul>" + provider_conditions_html + "</ul>" if provider_conditions_html else "")
+                + (
+                    "<p>" + html_escape(str(provider_restrictions)) + "</p>"
+                    if provider_restrictions
+                    else ""
+                )
+                + "</details>"
+            )
+        rows.append("<ul>")
+        for item in items:
+            name = html_escape(str(item.get("series_name") or item.get("series_id") or ""))
+            sid = html_escape(str(item.get("series_id") or ""))
+            citation = html_escape(str(item.get("citation_text") or "Citation text not available."))
+            status = html_escape(
+                str(item.get("operational_release_gate") or "rights status unreviewed")
+            )
+            citation_status = html_escape(
+                str(item.get("citation_status") or "not verified").replace("_", " ")
+            )
+            commercial_status = html_escape(
+                str(item.get("commercial_use_status") or "not reviewed")
+            )
+            redistribution_status = html_escape(
+                str(item.get("redistribution_status") or "not reviewed")
+            )
+            automated_status = html_escape(
+                str(item.get("automated_access_status") or "not reviewed")
+            )
+            storage_status = html_escape(
+                str(item.get("storage_archiving_status") or "not reviewed")
+            )
+            ai_status = html_escape(
+                str(item.get("ai_or_software_development_status") or "not reviewed")
+            )
+            citation_requirement = html_escape(
+                str(item.get("citation_requirement") or "not reviewed")
+            )
+            license_name = html_escape(str(item.get("license_name") or "not identified"))
+            additional_owner = html_escape(str(item.get("additional_rightsholder") or ""))
+            copyright_class = html_escape(str(item.get("copyright_classification") or ""))
+            additional_restrictions = html_escape(str(item.get("additional_restrictions") or ""))
+            rights_detail = ""
+            if additional_owner or copyright_class or additional_restrictions:
+                detail_parts = [
+                    f"Rightsholder: {additional_owner}" if additional_owner else "",
+                    f"Copyright class: {copyright_class}" if copyright_class else "",
+                    additional_restrictions,
+                ]
+                rights_detail = (
+                    "<p><small>Series-level rights: "
+                    + "; ".join(part for part in detail_parts if part)
+                    + "</small></p>"
+                )
+            series_url = _safe_http_url(item.get("series_reference_url") or item.get("source_url"))
+            terms_urls = (
+                item.get("terms_urls")
+                or meta.get("terms_urls")
+                or [item.get("terms_url") or meta.get("terms_url")]
+            )
+            links: list[str] = []
+            if series_url:
+                safe_url = html_escape(series_url, quote=True)
+                links.append(f'<a href="{safe_url}">Dataset / series</a>')
+            for index, terms_url in enumerate(terms_urls):
+                safe_terms = _safe_http_url(terms_url)
+                if not safe_terms:
+                    continue
+                escaped_terms = html_escape(safe_terms, quote=True)
+                links.append(f'<a href="{escaped_terms}">Official terms {index + 1}</a>')
+            link_text = " · ".join(links)
+            rows.append(
+                f"<li><strong>{name}</strong> <code>{sid}</code>"
+                f"<p>{citation}</p>"
+                f"<small>Licence/terms: {license_name}. Citation: {citation_status}. "
+                f"Rule: {citation_requirement}. Commercial use: {commercial_status}. "
+                f"Redistribution: {redistribution_status}. "
+                f"Automated access: {automated_status}. Storage/archiving: {storage_status}. "
+                f"Software/AI development: {ai_status}. Publication gate: {status}.</small>"
+                + rights_detail
+                + (f"<p>{link_text}</p>" if link_text else "")
+                + "</li>"
+            )
+        rows.append("</ul></details>")
+    clearance = attribution.get("publication_clearance", {})
+    clearance_text = (
+        "CLEARED"
+        if clearance.get("cleared") is True
+        else f"BLOCKED ({clearance.get('blocked_series_count', 0)} series require rights review)"
+    )
+    disclosure = html_escape(str(attribution.get("transformation_disclosure") or ""))
+    version = html_escape(str(attribution.get("registry_version") or "unknown"))
+    composite_rows: list[str] = []
+    for composite in attribution.get("composite_lineage", []):
+        composite_name = html_escape(str(composite.get("name") or "Unnamed composite"))
+        method = html_escape(str(composite.get("method") or ""))
+        components: list[str] = []
+        for component in composite.get("component_transformations", []):
+            component_id = html_escape(str(component.get("series_id") or ""))
+            transform = html_escape(str(component.get("transform") or "level"))
+            weight = html_escape(str(component.get("weight", "")))
+            components.append(
+                f"<li><code>{component_id}</code>: transform {transform}; weight {weight}</li>"
+            )
+        if not components:
+            components = [
+                "<li>Contributor details unavailable in the current composite snapshot.</li>"
+            ]
+        composite_rows.append(
+            f'<details class="composite-citation-lineage"><summary>{composite_name}</summary>'
+            + f"<p>{method}</p><ul>"
+            + "".join(components)
+            + "</ul></details>"
+        )
+    composite_section = (
+        "<h3>Composite input lineage</h3>" + "".join(composite_rows) if composite_rows else ""
+    )
+    section = (
+        marker
+        + ' aria-labelledby="data-sources-heading" class="data-sources-and-citations">'
+        + '<h2 id="data-sources-heading">Data Sources and Citations</h2>'
+        + f"<p>Publication rights status: <strong>{html_escape(clearance_text)}</strong>. "
+        + f"Rights registry: {version}. Input series are listed below. "
+        + "Composite contributors are identified in export metadata.</p>"
+        + f"<p>{disclosure}</p>"
+        + composite_section
+        + "".join(rows)
+        + "</section>"
+    )
+    if "</body>" in html:
+        html = html.replace("</body>", section + "</body>", 1)
+    else:
+        html += section
+    report_path.write_text(html, encoding="utf-8")
+
+
+def _add_composite_component_transforms(
+    composites: list[dict[str, Any]], latest_series: list[dict[str, Any]]
+) -> None:
+    """Attach the configured transform and weight for the components that contributed."""
+    legacy_to_canonical = {
+        str(item.get("legacy_id")): str(item["series_id"])
+        for item in latest_series
+        if item.get("legacy_id") and item.get("series_id")
+    }
+    specs = {spec.name: spec for spec in COMPOSITES}
+    for composite in composites:
+        spec = specs.get(str(composite.get("name")))
+        if spec is None:
+            continue
+        contributed = {str(part.get("id")) for part in composite.get("parts_detail", [])}
+        composite["component_transformations"] = [
+            {
+                "series_id": legacy_to_canonical.get(component.series_id, component.series_id),
+                "transform": component.transform,
+                "weight": component.weight,
+            }
+            for component in spec.components
+            if component.series_id in contributed
+        ]
+
+
 def export_research_outputs(
     *,
     output_dir: Path,
@@ -289,6 +518,20 @@ def export_research_outputs(
     results = [build_composite(spec, series) for spec in COMPOSITES]
     valid_results = [item for item in results if item.is_valid]
     composites = [MacroReport._composite_to_dict(item, series) for item in valid_results]
+    _add_composite_component_transforms(composites, latest_series)
+    rights_registry = load_rights_registry()
+    generated_at = datetime.now(UTC)
+    source_attribution = build_attribution_manifest(
+        latest_series,
+        rights_registry,
+        accessed_at=generated_at,
+        composites=composites,
+    )
+    if allow_raw_series_exports:
+        require_publication_clearance(
+            source_attribution, purpose="raw provider-level CSV/JSON export"
+        )
+    provider_rights = build_provider_rights_summary(rights_registry, source_attribution)
     regime = classify_regime(results, series)
     alerts = evaluate_rules(RULES, series, as_of=datetime.combine(as_of, time.max, UTC))
     changes = MacroReport._build_changes(series, as_of=as_of)
@@ -345,7 +588,7 @@ def export_research_outputs(
     history_basis = f"latest vintage available on {as_of.isoformat()} for each observation date"
     macro_state = {
         "as_of": as_of.isoformat(),
-        "generated_at": datetime.now(UTC).isoformat(),
+        "generated_at": generated_at.isoformat(),
         "regime": regime.__dict__ if regime else None,
         "composites": composites,
         "alerts": [MacroReport._alert_to_dict(item) for item in alerts],
@@ -355,17 +598,26 @@ def export_research_outputs(
         "source_count": len(provider_counts),
         "vintage_methods": vintage_methods,
         "history_basis": history_basis,
+        "source_attribution": source_attribution,
+        "transformation_disclosure": source_attribution["transformation_disclosure"],
     }
     provider_health = {
         "as_of": as_of.isoformat(),
         "providers": provider_counts,
         "series_count": len(latest_series),
         "vintage_methods": vintage_methods,
+        "rights": {
+            "registry_version": rights_registry.get("registry_version"),
+            "reviewed_at": rights_registry.get("reviewed_at"),
+            "providers": provider_rights,
+            "series": source_attribution["series"],
+            "publication_clearance": source_attribution["publication_clearance"],
+        },
     }
     reports_index = _reports_index(output_dir)
     manifest = {
         "as_of": as_of.isoformat(),
-        "generated_at": datetime.now(UTC).isoformat(),
+        "generated_at": generated_at.isoformat(),
         "report": report_path.relative_to(output_dir).as_posix(),
         "historical_reports": len(reports_index),
         "series_count": len(latest_series),
@@ -373,16 +625,39 @@ def export_research_outputs(
         "raw_observation_history_public": False,
         "raw_series_export_available": allow_raw_series_exports,
         "vintage_method_counts": vintage_methods,
+        "rights_registry_version": rights_registry.get("registry_version"),
+        "publication_clearance": source_attribution["publication_clearance"],
+        "source_attribution": "data/source_attribution.json",
     }
 
     _write_json(data_dir / "macro_state.json", macro_state)
     _write_json(data_dir / "provider_health.json", provider_health)
+    _write_json(data_dir / "source_attribution.json", source_attribution)
+    _write_json(
+        data_dir / "publication_rights.json",
+        {
+            "schema_version": 1,
+            "registry_version": rights_registry.get("registry_version"),
+            "accessed_on": source_attribution["accessed_on"],
+            "series_count": source_attribution["series_count"],
+            "publication_clearance": source_attribution["publication_clearance"],
+        },
+    )
     _write_json(
         data_dir / "composites_history.json",
         {
             "as_of": as_of.isoformat(),
             "history_basis": history_basis,
             "series": history,
+            "source_attribution": source_attribution,
+        },
+    )
+    _write_json(
+        data_dir / "composites_history_metadata.json",
+        {
+            "as_of": as_of.isoformat(),
+            "history_basis": history_basis,
+            "source_attribution": source_attribution,
         },
     )
     _write_json(data_dir / "manifest.json", manifest)
@@ -390,12 +665,21 @@ def export_research_outputs(
     _write_csv(data_dir / "composites_history.csv", history)
     raw_json = data_dir / "series_latest.json"
     raw_csv = data_dir / "series_latest.csv"
+    raw_metadata = data_dir / "series_latest_metadata.json"
     if allow_raw_series_exports:
         _write_json(raw_json, latest_series)
         _write_csv(raw_csv, latest_series)
+        _write_json(
+            raw_metadata,
+            {
+                "as_of": as_of.isoformat(),
+                "source_attribution": source_attribution,
+            },
+        )
     else:
         raw_json.unlink(missing_ok=True)
         raw_csv.unlink(missing_ok=True)
+        raw_metadata.unlink(missing_ok=True)
     return manifest
 
 
@@ -446,6 +730,12 @@ async def build_static_site(
         source_catalog=source_catalog,
     )
     macro_state = json.loads((output_dir / "data" / "macro_state.json").read_text(encoding="utf-8"))
+    attribution = json.loads(
+        (output_dir / "data" / "source_attribution.json").read_text(encoding="utf-8")
+    )
+    _append_report_attribution(report_path, attribution)
+    _append_report_attribution(latest_report_path, attribution)
+    _write_json(output_dir / "reports" / "index.json", _reports_index(output_dir))
     archive = await store_and_materialize_report_history(
         engine,
         output_dir=output_dir,

@@ -68,6 +68,40 @@ async function runDashboard({ fail = false } = {}) {
           last_run_finished_at: "2026-12-05T17:00:00+00:00", rows_inserted: 0,
         },
       },
+      rights: {
+        registry_version: "2026-12-05.1",
+        providers: {
+          fred: {
+            release_cleared: false,
+            license_name: "FRED/ALFRED API terms and series copyright classes",
+            commercial_use_status: "blocked_pending_written_clarification",
+            redistribution_status: "blocked_pending_written_permission",
+            citation_requirement: "series_specific",
+            terms_url: "https://fred.stlouisfed.org/legal/terms/",
+            terms_urls: [
+              "https://fred.stlouisfed.org/legal/terms/",
+              "https://fred.stlouisfed.org/docs/api/terms_of_use.html",
+            ],
+            required_notice: "This product uses the FRED API but is not endorsed or certified by the Federal Reserve Bank of St. Louis.",
+            automated_access_status: "api_key_required_terms_apply",
+            storage_archiving_status: "blocked_pending_written_clarification",
+            ai_or_software_development_status: "blocked_pending_written_clarification",
+            additional_provider_restrictions: "FRED API storage and software development terms need written clarification.",
+          },
+        },
+        series: [{
+          source_id: "fred",
+          series_id: "fred.DGS10",
+          series_name: "10-Year Treasury Constant Maturity Rate",
+          citation_text: "Original-source citation has not been verified; consult the FRED Cite tab.",
+          citation_status: "original_source_unverified",
+          operational_release_gate: "blocked_pending_written_clarification",
+          copyright_classification: "unverified_not_assumed_public_domain",
+          additional_restrictions: "Series owner permission has not been verified.",
+          source_url: "https://fred.stlouisfed.org/series/DGS10",
+          terms_url: "https://fred.stlouisfed.org/legal/terms/",
+        }],
+      },
     },
     "./data/manifest.json": {
       raw_series_export_available: false,
@@ -109,6 +143,20 @@ test("successful snapshot renders times, chart data and provider failure state",
   assert.match(elements["changes-body"].innerHTML, /<time datetime="2026-12-04">/);
   assert.match(elements["source-grid"].innerHTML, /status--error/);
   assert.match(elements["source-grid"].innerHTML, /<time datetime="2026-12-05T17:00:00\+00:00">/);
+  assert.match(elements["source-grid"].innerHTML, /Not cleared for publication/);
+  assert.match(elements["source-grid"].innerHTML, /Licence \/ terms/);
+  assert.match(elements["source-grid"].innerHTML, /FRED\/ALFRED API terms and series copyright classes/);
+  assert.match(elements["source-grid"].innerHTML, /Official terms 2/);
+  assert.match(elements["source-grid"].innerHTML, /not endorsed or certified/);
+  assert.match(elements["source-grid"].innerHTML, /Automated access/);
+  assert.match(elements["source-grid"].innerHTML, /Storage \/ archiving/);
+  assert.match(elements["source-grid"].innerHTML, /Provider-specific conditions/);
+  assert.match(elements["source-grid"].innerHTML, /FRED API storage and software development terms need written clarification/);
+  assert.match(elements["source-grid"].innerHTML, /Series citations and rights \(1\)/);
+  assert.match(elements["source-grid"].innerHTML, /Original-source citation has not been verified/);
+  assert.match(elements["source-grid"].innerHTML, /Series-level rights/);
+  assert.match(elements["source-grid"].innerHTML, /Series owner permission has not been verified/);
+  assert.match(elements["source-grid"].innerHTML, /https:\/\/fred\.stlouisfed\.org\/legal\/terms\//);
   assert.match(elements["report-history"].innerHTML, /<time datetime="2026-12-05T17:00:00\+00:00">/);
   assert.match(elements["report-history"].innerHTML, /aria-label="Open report: Weekly research report"/);
   assert.equal(elements["reports-page"].textContent, "Showing 1-1 of 1 reports");

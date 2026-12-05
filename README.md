@@ -18,7 +18,7 @@ The canonical implementation is on `main`. The current repository contains:
 
 **Production validation is incremental.** DGS5 and DGS10 have completed a controlled production ingestion and independent database verification. The DFF initial-vintage partitioning implementation is merged and CI-validated; its controlled production run and post-run database verification are still pending. Do not interpret this status as approval to run every provider together.
 
-The scheduled research workflow is gated by the `ENABLE_SCHEDULED_RESEARCH_RUNS` repository variable. When enabled, the scheduled path runs `sync-all`, builds the site and follows the workflow's Pages deployment condition. Keep it disabled until the non-production database target, provider permissions, data quality and publication rights have been reviewed. Manual ingestion and publication are separate explicit workflow inputs.
+The scheduled research workflow is gated by the `ENABLE_SCHEDULED_RESEARCH_RUNS` repository variable. When enabled, the scheduled path runs `sync-all`, builds the site and follows the workflow's Pages deployment condition. Keep it disabled until the non-production database target, provider permissions, data quality and publication rights have been reviewed. Manual ingestion and publication are separate explicit workflow inputs. A requested public deployment or data-bearing preview artifact is also subject to the versioned source-rights gate.
 
 ## Architecture
 
@@ -121,10 +121,20 @@ The workflow's database guard expects an isolated research database endpoint and
 - [FRED / ALFRED source behaviour](docs/sources/fred.md)
 - [Yahoo Finance source behaviour](docs/sources/yahoo.md)
 - [BIS source behaviour](docs/sources/bis.md)
+- [CFTC source behaviour](docs/sources/cftc.md)
+- [OECD source behaviour](docs/sources/oecd.md)
+- [IMF source behaviour](docs/sources/imf.md)
+- [Data attribution, licensing and redistribution audit](docs/licensing/source-rights-audit.md)
+- [Source rights registry and publication enforcement](docs/licensing/rights-registry.md)
+- [Machine-readable rights registry](packages/series-registry/rights.json)
 - [Operator runbook](docs/runbook/README.md)
 - [Static research site and GitHub Actions runbook](docs/runbook/static-site-and-actions.md)
 - [TickMacros consolidation record](docs/migration/tickmacros-consolidation.md)
 - [Macro Engine compatibility package](packages/macro-engine/README.md)
+
+## Data rights and attribution
+
+Source attribution, dataset ownership, commercial-use conditions and redistribution permission are tracked separately in `packages/series-registry/rights.json`. The current audit has not cleared any configured provider for public or commercial redistribution. The Pages deployment, data-bearing Actions preview artifact and raw series exports fail closed while the required permissions are unresolved. This does not clear provider API access, database storage, cache retention or internal processing. Read the [source-rights audit](docs/licensing/source-rights-audit.md) and [rights registry enforcement guide](docs/licensing/rights-registry.md) before enabling public exports or commercial publication.
 
 ## Operational invariants
 

@@ -1,0 +1,665 @@
+{
+  "schema_version": 1,
+  "registry_version": "2026-12-05.1",
+  "reviewed_at": "2026-12-05",
+  "review_scope": "Preliminary public-terms and registered-series rights audit. Not legal advice and not evidence of permission.",
+  "decision_semantics": {
+    "blocked": "Do not include in public or commercial publication/export until the stated permission or legal review condition is resolved.",
+    "conditional": "Use only if every named condition is satisfied and recorded; this status is not a blanket approval.",
+    "unreviewed": "Do not infer permission from public accessibility or the absence of an explicit restriction in the inspected metadata.",
+    "permission_evidence": "A written provider/rightsholder permission, licence or other reviewed legal basis must be stored separately before changing an operational release gate."
+  },
+  "provider_policies": {
+    "fred": {
+      "provider_name": "Federal Reserve Economic Data / ALFRED",
+      "integration_status": "integrated",
+      "configured_series_count": 83,
+      "citation_requirement": "series_specific",
+      "citation_template": "Use the FRED series Suggested Citation, name the original source, and state that the data were retrieved via FRED. Also show the required FRED API non-endorsement notice.",
+      "automated_access_status": "api_key_required_terms_apply",
+      "storage_archiving_status": "blocked_pending_written_clarification",
+      "third_party_distribution_status": "blocked_pending_written_permission",
+      "commercial_use_status": "blocked_pending_written_clarification_and_series_owner_review",
+      "ai_or_software_development_status": "blocked_pending_written_clarification",
+      "operational_release_gate": "blocked_pending_written_clarification",
+      "summary": "The current FRED API terms contain clauses prohibiting API use in connection with software/system or AI development and storing, caching, archiving, third-party provision, or incorporation of FRED content into a database or other medium. FRED also says third-party series owners set additional conditions. These provisions may conflict with the current API-to-database-to-publication architecture. This is a conservative operational flag pending written interpretation, not a legal determination.",
+      "required_notice": "This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis.",
+      "series_review": {
+        "metadata_endpoint_reviewed": 83,
+        "metadata_review_date": "2026-12-05",
+        "series_with_copyright_word_in_api_notes": 10,
+        "series_with_no_copyright_word_in_api_notes": 73,
+        "classification_verified_for_copyright_flagged_series": 10,
+        "classification_of_other_73": "not_verified; absence of the word in API notes is not recorded as proof of public-domain status",
+        "verified_series": [
+          "fred.BAMLC0A0CM",
+          "fred.BAMLH0A0HYM2",
+          "fred.CHNGDPNQDSMEI",
+          "fred.CLVMNACSCAB1GQEA19",
+          "fred.CSUSHPINSA",
+          "fred.JPNRGDPEXP",
+          "fred.MICH",
+          "fred.MORTGAGE30US",
+          "fred.UMCSENT",
+          "fred.VIXCLS"
+        ],
+        "unverified_series": [
+          "fred.AMTMUO",
+          "fred.BOPGSTB",
+          "fred.BOPTEXP",
+          "fred.BOPTIMP",
+          "fred.CCSA",
+          "fred.CES0500000003",
+          "fred.CFNAI",
+          "fred.CIVPART",
+          "fred.CPIAUCSL",
+          "fred.CPILFESL",
+          "fred.CUSR0000SEHA",
+          "fred.DCOILBRENTEU",
+          "fred.DCOILWTICO",
+          "fred.DEXBZUS",
+          "fred.DEXCHUS",
+          "fred.DEXJPUS",
+          "fred.DEXMXUS",
+          "fred.DEXUSEU",
+          "fred.DEXUSUK",
+          "fred.DFF",
+          "fred.DFII10",
+          "fred.DGORDER",
+          "fred.DGS10",
+          "fred.DGS2",
+          "fred.DGS30",
+          "fred.DGS5",
+          "fred.DHHNGSP",
+          "fred.DRTSCILM",
+          "fred.DTWEXBGS",
+          "fred.DTWEXEMEGS",
+          "fred.ECIALLCIV",
+          "fred.FGEXPND",
+          "fred.FGRECPT",
+          "fred.FYFSD",
+          "fred.GDP",
+          "fred.GDPC1",
+          "fred.GEPUCURRENT",
+          "fred.GFDEBTN",
+          "fred.GFDEGDQ188S",
+          "fred.HOUST",
+          "fred.ICSA",
+          "fred.INDPRO",
+          "fred.JTSHIR",
+          "fred.JTSJOL",
+          "fred.JTSQUR",
+          "fred.M2SL",
+          "fred.MEDCPIM158SFRBCLE",
+          "fred.NEWORDER",
+          "fred.NFCI",
+          "fred.OPHNFB",
+          "fred.PAYEMS",
+          "fred.PCEC96",
+          "fred.PCEPILFE",
+          "fred.PCETRIM12M159SFRBDAL",
+          "fred.PERMIT",
+          "fred.PPIACO",
+          "fred.PPIFIS",
+          "fred.RRPONTSYD",
+          "fred.RRVRUSQ156N",
+          "fred.RSAFS",
+          "fred.STLFSI4",
+          "fred.T10Y2Y",
+          "fred.T10Y3M",
+          "fred.T10YIE",
+          "fred.T5YIE",
+          "fred.T5YIFR",
+          "fred.TCU",
+          "fred.TOTRESNS",
+          "fred.U6RATE",
+          "fred.UNRATE",
+          "fred.USEPUINDXM",
+          "fred.WALCL",
+          "fred.WEI"
+        ]
+      },
+      "references": [
+        "https://fred.stlouisfed.org/legal/terms/",
+        "https://fred.stlouisfed.org/docs/api/terms_of_use.html",
+        "https://fred.stlouisfed.org/help/graphs/share-my-fred-graph/cite/"
+      ],
+      "permission_evidence": [],
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ],
+      "license_name": "FRED/ALFRED copyright classification and FRED API terms; original-source rights vary by series",
+      "license_url": "https://fred.stlouisfed.org/legal/terms/"
+    },
+    "yahoo": {
+      "provider_name": "Yahoo Finance chart API and upstream market-data providers",
+      "integration_status": "integrated",
+      "configured_series_count": 14,
+      "citation_requirement": "not_a_substitute_for_permission",
+      "citation_template": "No single universal citation format confirmed. Identify Yahoo Finance and the verified upstream exchange/index/data owner for each instrument when permission is obtained.",
+      "automated_access_status": "express_prior_permission_required",
+      "storage_archiving_status": "not_authorised_by_public_consumer_terms",
+      "third_party_distribution_status": "prohibited_by_public_yahoo_finance_help_terms",
+      "commercial_use_status": "permission_required",
+      "operational_release_gate": "blocked_pending_written_data_licence",
+      "summary": "Yahoo terms prohibit automated collection without express prior permission and generally prohibit commercial reuse absent express terms. Yahoo Finance help says its information must not be redistributed and identifies multiple upstream providers. The current adapter uses a public chart endpoint rather than a contracted market-data feed; no commercial data licence or symbol-level upstream permissions are recorded in this repository. For Kenya/Middle East and Africa, confirm the regional Yahoo International Limited terms applicable to the account.",
+      "regional_terms_note": "Kenya is in Yahoo’s Middle East and Africa region; confirm the service-specific regional terms and the exact Yahoo entity before relying on a US-region terms page.",
+      "references": [
+        "https://legal.yahoo.com/xw/en/yahoo/terms/otos/index.html",
+        "https://help.yahoo.com/kb/finance/article-exchanges-data-delays-sln2310.html",
+        "https://legal.yahoo.com/index.html"
+      ],
+      "permission_evidence": [],
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ],
+      "license_name": "Yahoo Terms of Service and upstream exchange/index/vendor data licences; commercial feed licence not established",
+      "license_url": "https://legal.yahoo.com/xw/en/yahoo/terms/otos/index.html"
+    },
+    "bis": {
+      "provider_name": "Bank for International Settlements SDMX API",
+      "integration_status": "integrated",
+      "configured_series_count": 7,
+      "citation_requirement": "required",
+      "citation_template": "Source: Bank for International Settlements (BIS), {dataset_name}, {dataset_url}.",
+      "automated_access_status": "public_api_as_is",
+      "storage_archiving_status": "not_explicitly_resolved_by_statistics_terms",
+      "third_party_distribution_status": "conditional_on_statistics_terms",
+      "commercial_use_status": "conditional_no_additional_charge_to_subscribers_or_other_users",
+      "operational_release_gate": "blocked_pending_subscription_pricing_review",
+      "summary": "BIS statistics may be used subject to citing BIS, avoiding implied endorsement, and ensuring inclusion in a commercial publication/product does not result in an additional charge to subscribers or other users. The API is provided as-is and can be suspended. Whether TickFlow’s subscription model would constitute an additional charge for access to BIS statistics needs written clarification.",
+      "references": [
+        "https://data.bis.org/help/legal",
+        "https://stats.bis.org/api-doc/v2/"
+      ],
+      "permission_evidence": [],
+      "dataset_name": "Central bank policy rates (WS_CBPOL)",
+      "dataset_url": "https://data.bis.org/topics/CBPOL",
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ],
+      "license_name": "BIS Statistics Terms of Use for statistical data",
+      "license_url": "https://data.bis.org/help/legal"
+    },
+    "cftc": {
+      "provider_name": "U.S. Commodity Futures Trading Commission Commitments of Traders via Socrata",
+      "integration_status": "integrated",
+      "configured_series_count": 14,
+      "citation_requirement": "recommended_pending_cftc_confirmation",
+      "citation_template": "U.S. Commodity Futures Trading Commission, {report_name}, {dataset_url}, accessed {accessed_on}.",
+      "automated_access_status": "public_reporting_environment_public_api_no_token_required_subject_to_overuse_limit",
+      "storage_archiving_status": "not_explicitly_resolved_by_dataset_catalogue_metadata",
+      "third_party_distribution_status": "unclear_formal_licence_not_identified",
+      "commercial_use_status": "unconfirmed",
+      "operational_release_gate": "blocked_pending_written_license_confirmation",
+      "summary": "CFTC COT data are listed as public and unrestricted in Data.gov metadata. The catalogue licence field says “Publicly accessible for viewing and download” and its rights metadata mentions open-license requirements, but it does not identify a specific licence identifier or provide a clear commercial redistribution grant. Public access alone is not recorded as commercial redistribution approval.",
+      "datasets": {
+        "tff": {
+          "dataset_id": "gpe5-46if",
+          "name": "Traders in Financial Futures (TFF)",
+          "url": "https://publicreporting.cftc.gov/resource/gpe5-46if.json"
+        },
+        "disagg": {
+          "dataset_id": "72hh-3qpy",
+          "name": "Disaggregated Commitments of Traders",
+          "url": "https://publicreporting.cftc.gov/resource/72hh-3qpy.json"
+        }
+      },
+      "contact_for_confirmation": "questions@cftc.gov",
+      "references": [
+        "https://catalog.data.gov/dataset/commitments-of-traders",
+        "https://www.cftc.gov/MarketReports/CommitmentsofTraders/index.htm",
+        "https://publicreporting.cftc.gov/"
+      ],
+      "permission_evidence": [],
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ],
+      "citation_format_status": "provisional_recommended_template_pending_cftc_confirmation",
+      "license_name": "CFTC Commitments of Traders public reporting data; named commercial redistribution licence not confirmed",
+      "license_url": "https://catalog.data.gov/dataset/commitments-of-traders"
+    },
+    "oecd": {
+      "provider_name": "Organisation for Economic Co-operation and Development SDMX API",
+      "integration_status": "integrated",
+      "configured_series_count": 16,
+      "citation_requirement": "required",
+      "citation_template": "OECD ({year}), {dataset_name}, {data_source}, {doi_or_url} (accessed on {accessed_on}).",
+      "automated_access_status": "public_api_subject_to_query_limits_and_current_api_terms",
+      "storage_archiving_status": "permitted_only_if_dataset_has_no_additional_restrictions_or_third_party_rights",
+      "third_party_distribution_status": "conditional_on_data_explorer_source_tab_and_metadata_review",
+      "commercial_use_status": "permitted_by_general_data_terms_subject_to_dataset_specific_and_third_party_restrictions",
+      "operational_release_gate": "blocked_pending_cli_source_tab_review",
+      "summary": "OECD general data terms permit extraction, adaptation, distribution and embedding for commercial purposes with appropriate citation. The same terms require users to inspect the dataset metadata/source tab for third-party ownership or additional restrictions and obtain owner permission where needed. The configured Composite Leading Indicators dataflow has not yet had its source tab rights fields verified.",
+      "dataset": {
+        "agency": "OECD.SDD.STES",
+        "dataflow": "DSD_STES@DF_CLI",
+        "version": "4.1",
+        "name": "Composite leading indicators",
+        "url": "https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.STES&df%5Bds%5D=dsDisseminateFinalDMZ&df%5Bid%5D=DSD_STES%40DF_CLI&df%5Bvs%5D=4.1"
+      },
+      "references": [
+        "https://www.oecd.org/en/about/terms-conditions.html",
+        "https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.STES&df%5Bds%5D=dsDisseminateFinalDMZ&df%5Bid%5D=DSD_STES%40DF_CLI&df%5Bvs%5D=4.1"
+      ],
+      "permission_evidence": [],
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ],
+      "citation_format_status": "fallback_template_pending_cli_dataset_citation_review",
+      "license_name": "OECD Terms and Conditions; dataset-specific and third-party rights may override general terms",
+      "license_url": "https://www.oecd.org/en/about/terms-conditions.html"
+    },
+    "imf": {
+      "provider_name": "International Monetary Fund SDMX API / World Economic Outlook",
+      "integration_status": "configured_but_disabled_by_default",
+      "configured_series_count": 16,
+      "citation_requirement": "required",
+      "citation_template": "Source: International Monetary Fund, {database_name}, {dataset_url}.",
+      "automated_access_status": "written_permission_required_for_systematic_or_bulk_downloads",
+      "storage_archiving_status": "not_cleared_for_systematic_download_and_distribution",
+      "third_party_distribution_status": "conditional_on_imf_statistical_data_terms_and_permissions",
+      "commercial_use_status": "written_permission_required",
+      "operational_release_gate": "blocked_pending_written_imf_permission",
+      "summary": "IMF statistical-data terms permit distribution and derivative works subject to accurate attribution, transformation disclosure, downstream communication of terms and other conditions. The IMF expressly requires written permission for systematic downloading and requests permission for potential commercial reuse. The provider is disabled by default in worker configuration; the configured subscription key is not itself evidence of reuse permission.",
+      "contact_for_permission": "copyright@imf.org",
+      "references": [
+        "https://www.imf.org/en/About/copyright-and-terms"
+      ],
+      "permission_evidence": [],
+      "dataset_name": "World Economic Outlook Database",
+      "dataset_url": "https://data.imf.org/en/datasets/IMF.RES:WEO",
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ],
+      "transformation_disclosure_required": true,
+      "downstream_terms_notice_required": true,
+      "license_name": "IMF Copyright and Usage Terms and IMF Statistical Data Terms",
+      "license_url": "https://www.imf.org/en/About/copyright-and-terms"
+    }
+  },
+  "series_overrides": {
+    "fred.BAMLC0A0CM": {
+      "original_source": "ICE Data Indices, LLC",
+      "copyright_classification": "copyrighted_pre_approval_required",
+      "citation_template": "Ice Data Indices, LLC, ICE BofA US Corporate Index Option-Adjusted Spread [BAMLC0A0CM], retrieved from FRED, Federal Reserve Bank of St. Louis; https://fred.stlouisfed.org/series/BAMLC0A0CM, {accessed_on}.",
+      "additional_rightsholder": "Bank of America Corporation (BOFA trademark)",
+      "operational_release_gate": "blocked_pending_written_ice_permission",
+      "additional_restrictions": "Internal use only in FRED series notes. Reproduction prohibited except with prior written permission. Third-party publication/distribution/furnishing requires prior written approval. Use as a reference index for financial products requires prior written approval.",
+      "references": [
+        "https://fred.stlouisfed.org/series/BAMLC0A0CM"
+      ],
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ],
+      "citation_format_status": "provisional_manual_format_verify_fred_cite_tab"
+    },
+    "fred.BAMLH0A0HYM2": {
+      "original_source": "ICE Data Indices, LLC",
+      "copyright_classification": "copyrighted_pre_approval_required",
+      "citation_template": "Ice Data Indices, LLC, ICE BofA US High Yield Index Option-Adjusted Spread [BAMLH0A0HYM2], retrieved from FRED, Federal Reserve Bank of St. Louis; https://fred.stlouisfed.org/series/BAMLH0A0HYM2, {accessed_on}.",
+      "additional_rightsholder": "Bank of America Corporation (BOFA trademark)",
+      "operational_release_gate": "blocked_pending_written_ice_permission",
+      "additional_restrictions": "Internal use only in FRED series notes. Reproduction prohibited except with prior written permission. Third-party publication/distribution/furnishing requires prior written approval. Use as a reference index for financial products requires prior written approval.",
+      "references": [
+        "https://fred.stlouisfed.org/series/BAMLH0A0HYM2"
+      ],
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ],
+      "citation_format_status": "provisional_manual_format_verify_fred_cite_tab"
+    },
+    "fred.CHNGDPNQDSMEI": {
+      "original_source": "Organisation for Economic Co-operation and Development",
+      "copyright_classification": "copyrighted_citation_required",
+      "citation_template": "Organization for Economic Co-operation and Development, National Accounts: GDP by Expenditure: Current Prices: Gross Domestic Product: Total for China [CHNGDPNQDSMEI], retrieved from FRED, Federal Reserve Bank of St. Louis; https://fred.stlouisfed.org/series/CHNGDPNQDSMEI, {accessed_on}.",
+      "additional_citation": "OECD, Main Economic Indicators - complete database, Main Economic Indicators (database), https://doi.org/10.1787/data-00052-en (accessed on {accessed_on}).",
+      "operational_release_gate": "blocked_pending_fred_api_and_oecd_terms_review",
+      "references": [
+        "https://fred.stlouisfed.org/series/CHNGDPNQDSMEI",
+        "https://www.oecd.org/en/about/terms-conditions.html"
+      ],
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ],
+      "citation_format_status": "provisional_manual_format_verify_fred_cite_tab"
+    },
+    "fred.CLVMNACSCAB1GQEA19": {
+      "original_source": "Eurostat",
+      "copyright_classification": "copyrighted_citation_required",
+      "citation_template": "Eurostat, Real Gross Domestic Product for Euro Area (19 Countries) [CLVMNACSCAB1GQEA19], retrieved from FRED, Federal Reserve Bank of St. Louis; https://fred.stlouisfed.org/series/CLVMNACSCAB1GQEA19, {accessed_on}.",
+      "operational_release_gate": "blocked_pending_fred_api_and_eurostat_terms_review",
+      "references": [
+        "https://fred.stlouisfed.org/series/CLVMNACSCAB1GQEA19",
+        "https://ec.europa.eu/geninfo/legal_notices_en.htm"
+      ],
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ],
+      "citation_format_status": "provisional_manual_format_verify_fred_cite_tab"
+    },
+    "fred.CSUSHPINSA": {
+      "original_source": "S&P Dow Jones Indices LLC / S&P Financial Services LLC",
+      "copyright_classification": "copyrighted_pre_approval_required",
+      "citation_template": "S&P Dow Jones Indices LLC, S&P Cotality Case-Shiller U.S. National Home Price Index [CSUSHPINSA], retrieved from FRED, Federal Reserve Bank of St. Louis; https://fred.stlouisfed.org/series/CSUSHPINSA, {accessed_on}.",
+      "operational_release_gate": "blocked_pending_written_sp_permission",
+      "additional_restrictions": "FRED tag is Copyrighted: Pre-Approval Required. Obtain express permission from the original data owner for any use beyond non-commercial educational/personal use.",
+      "references": [
+        "https://fred.stlouisfed.org/series/CSUSHPINSA"
+      ],
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ],
+      "citation_format_status": "provisional_manual_format_verify_fred_cite_tab"
+    },
+    "fred.JPNRGDPEXP": {
+      "original_source": "JP. Cabinet Office",
+      "copyright_classification": "copyrighted_citation_required",
+      "citation_template": "JP. Cabinet Office, Real Gross Domestic Product for Japan [JPNRGDPEXP], retrieved from FRED, Federal Reserve Bank of St. Louis; https://fred.stlouisfed.org/series/JPNRGDPEXP, {accessed_on}.",
+      "operational_release_gate": "blocked_pending_fred_api_and_owner_terms_review",
+      "references": [
+        "https://fred.stlouisfed.org/series/JPNRGDPEXP"
+      ],
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ],
+      "citation_format_status": "provisional_manual_format_verify_fred_cite_tab"
+    },
+    "fred.MICH": {
+      "original_source": "University of Michigan, Surveys of Consumers",
+      "copyright_classification": "copyrighted_citation_required",
+      "citation_template": "University of Michigan, University of Michigan: Inflation Expectation [MICH], retrieved from FRED, Federal Reserve Bank of St. Louis; https://fred.stlouisfed.org/series/MICH, {accessed_on}.",
+      "additional_citation": "Surveys of Consumers, University of Michigan, University of Michigan: Inflation Expectation © [MICH], retrieved from FRED, Federal Reserve Bank of St. Louis, https://fred.stlouisfed.org/series/MICH/ (accessed on {accessed_on}).",
+      "additional_restrictions": "FRED notes state that the most recent value is not shown due to an agreement with the source.",
+      "operational_release_gate": "blocked_pending_fred_api_and_owner_terms_review",
+      "references": [
+        "https://fred.stlouisfed.org/series/MICH"
+      ],
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ],
+      "citation_format_status": "provisional_manual_format_verify_fred_cite_tab"
+    },
+    "fred.MORTGAGE30US": {
+      "original_source": "Freddie Mac",
+      "copyright_classification": "copyrighted_citation_required",
+      "citation_template": "Freddie Mac, 30-Year Fixed Rate Mortgage Average in the United States [MORTGAGE30US], retrieved from FRED, Federal Reserve Bank of St. Louis; https://fred.stlouisfed.org/series/MORTGAGE30US, {accessed_on}.",
+      "operational_release_gate": "blocked_pending_fred_api_and_owner_terms_review",
+      "additional_restrictions": "FRED notes describe data as provided as-is by Freddie Mac and subject to copyright notice.",
+      "references": [
+        "https://fred.stlouisfed.org/series/MORTGAGE30US"
+      ],
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ],
+      "citation_format_status": "provisional_manual_format_verify_fred_cite_tab"
+    },
+    "fred.UMCSENT": {
+      "original_source": "University of Michigan, Surveys of Consumers",
+      "copyright_classification": "copyrighted_citation_required",
+      "citation_template": "University of Michigan, University of Michigan: Consumer Sentiment [UMCSENT], retrieved from FRED, Federal Reserve Bank of St. Louis; https://fred.stlouisfed.org/series/UMCSENT, {accessed_on}.",
+      "additional_citation": "Surveys of Consumers, University of Michigan, University of Michigan: Consumer Sentiment © [UMCSENT], retrieved from FRED, Federal Reserve Bank of St. Louis, https://fred.stlouisfed.org/series/UMCSENT/ (accessed on {accessed_on}).",
+      "additional_restrictions": "FRED notes state that the series is delayed by one month at the request of the source.",
+      "operational_release_gate": "blocked_pending_fred_api_and_owner_terms_review",
+      "references": [
+        "https://fred.stlouisfed.org/series/UMCSENT"
+      ],
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ],
+      "citation_format_status": "provisional_manual_format_verify_fred_cite_tab"
+    },
+    "fred.VIXCLS": {
+      "original_source": "Chicago Board Options Exchange",
+      "copyright_classification": "copyrighted_citation_required",
+      "citation_template": "Chicago Board Options Exchange, CBOE Volatility Index: VIX [VIXCLS], retrieved from FRED, Federal Reserve Bank of St. Louis; https://fred.stlouisfed.org/series/VIXCLS, {accessed_on}.",
+      "operational_release_gate": "blocked_pending_fred_api_and_cboe_terms_review",
+      "references": [
+        "https://fred.stlouisfed.org/series/VIXCLS"
+      ],
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ],
+      "citation_format_status": "provisional_manual_format_verify_fred_cite_tab"
+    },
+    "yahoo.YF_GSPC": {
+      "provider_symbol": "^GSPC",
+      "original_source": "upstream market-data owner not yet verified for this symbol",
+      "rights_review_state": "unreviewed_symbol_level_upstream_rights",
+      "operational_release_gate": "blocked_pending_written_yahoo_and_upstream_licence",
+      "citation_requirement": "no_citation_cures_redistribution_restrictions",
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ]
+    },
+    "yahoo.YF_IXIC": {
+      "provider_symbol": "^IXIC",
+      "original_source": "upstream market-data owner not yet verified for this symbol",
+      "rights_review_state": "unreviewed_symbol_level_upstream_rights",
+      "operational_release_gate": "blocked_pending_written_yahoo_and_upstream_licence",
+      "citation_requirement": "no_citation_cures_redistribution_restrictions",
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ]
+    },
+    "yahoo.YF_DJI": {
+      "provider_symbol": "^DJI",
+      "original_source": "upstream market-data owner not yet verified for this symbol",
+      "rights_review_state": "unreviewed_symbol_level_upstream_rights",
+      "operational_release_gate": "blocked_pending_written_yahoo_and_upstream_licence",
+      "citation_requirement": "no_citation_cures_redistribution_restrictions",
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ]
+    },
+    "yahoo.YF_GDAXI": {
+      "provider_symbol": "^GDAXI",
+      "original_source": "upstream market-data owner not yet verified for this symbol",
+      "rights_review_state": "unreviewed_symbol_level_upstream_rights",
+      "operational_release_gate": "blocked_pending_written_yahoo_and_upstream_licence",
+      "citation_requirement": "no_citation_cures_redistribution_restrictions",
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ]
+    },
+    "yahoo.YF_FTSE": {
+      "provider_symbol": "^FTSE",
+      "original_source": "upstream market-data owner not yet verified for this symbol",
+      "rights_review_state": "unreviewed_symbol_level_upstream_rights",
+      "operational_release_gate": "blocked_pending_written_yahoo_and_upstream_licence",
+      "citation_requirement": "no_citation_cures_redistribution_restrictions",
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ]
+    },
+    "yahoo.YF_N225": {
+      "provider_symbol": "^N225",
+      "original_source": "upstream market-data owner not yet verified for this symbol",
+      "rights_review_state": "unreviewed_symbol_level_upstream_rights",
+      "operational_release_gate": "blocked_pending_written_yahoo_and_upstream_licence",
+      "citation_requirement": "no_citation_cures_redistribution_restrictions",
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ]
+    },
+    "yahoo.YF_HSI": {
+      "provider_symbol": "^HSI",
+      "original_source": "upstream market-data owner not yet verified for this symbol",
+      "rights_review_state": "unreviewed_symbol_level_upstream_rights",
+      "operational_release_gate": "blocked_pending_written_yahoo_and_upstream_licence",
+      "citation_requirement": "no_citation_cures_redistribution_restrictions",
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ]
+    },
+    "yahoo.YF_FCHI": {
+      "provider_symbol": "^FCHI",
+      "original_source": "upstream market-data owner not yet verified for this symbol",
+      "rights_review_state": "unreviewed_symbol_level_upstream_rights",
+      "operational_release_gate": "blocked_pending_written_yahoo_and_upstream_licence",
+      "citation_requirement": "no_citation_cures_redistribution_restrictions",
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ]
+    },
+    "yahoo.YF_AXJO": {
+      "provider_symbol": "^AXJO",
+      "original_source": "upstream market-data owner not yet verified for this symbol",
+      "rights_review_state": "unreviewed_symbol_level_upstream_rights",
+      "operational_release_gate": "blocked_pending_written_yahoo_and_upstream_licence",
+      "citation_requirement": "no_citation_cures_redistribution_restrictions",
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ]
+    },
+    "yahoo.YF_KS11": {
+      "provider_symbol": "^KS11",
+      "original_source": "upstream market-data owner not yet verified for this symbol",
+      "rights_review_state": "unreviewed_symbol_level_upstream_rights",
+      "operational_release_gate": "blocked_pending_written_yahoo_and_upstream_licence",
+      "citation_requirement": "no_citation_cures_redistribution_restrictions",
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ]
+    },
+    "yahoo.YF_STOXX50E": {
+      "provider_symbol": "^STOXX50E",
+      "original_source": "upstream market-data owner not yet verified for this symbol",
+      "rights_review_state": "unreviewed_symbol_level_upstream_rights",
+      "operational_release_gate": "blocked_pending_written_yahoo_and_upstream_licence",
+      "citation_requirement": "no_citation_cures_redistribution_restrictions",
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ]
+    },
+    "yahoo.YF_DX-Y_NYB": {
+      "provider_symbol": "DX-Y.NYB",
+      "original_source": "upstream market-data owner not yet verified for this symbol",
+      "rights_review_state": "unreviewed_symbol_level_upstream_rights",
+      "operational_release_gate": "blocked_pending_written_yahoo_and_upstream_licence",
+      "citation_requirement": "no_citation_cures_redistribution_restrictions",
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ]
+    },
+    "yahoo.YF_GC_F": {
+      "provider_symbol": "GC=F",
+      "original_source": "upstream market-data owner not yet verified for this symbol",
+      "rights_review_state": "unreviewed_symbol_level_upstream_rights",
+      "operational_release_gate": "blocked_pending_written_yahoo_and_upstream_licence",
+      "citation_requirement": "no_citation_cures_redistribution_restrictions",
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ]
+    },
+    "yahoo.YF_SI_F": {
+      "provider_symbol": "SI=F",
+      "original_source": "upstream market-data owner not yet verified for this symbol",
+      "rights_review_state": "unreviewed_symbol_level_upstream_rights",
+      "operational_release_gate": "blocked_pending_written_yahoo_and_upstream_licence",
+      "citation_requirement": "no_citation_cures_redistribution_restrictions",
+      "required_permission_scopes": [
+        "public_display",
+        "redistribution",
+        "commercial_use"
+      ]
+    }
+  },
+  "future_provider_policies": {
+    "worldbank": {
+      "provider_name": "World Bank Data Catalog",
+      "integration_status": "not_integrated",
+      "configured_series_count": 0,
+      "baseline_license": "CC-BY-4.0 for World Bank-produced open-data datasets unless data/indicator metadata says otherwise",
+      "citation_requirement": "required",
+      "citation_template": "The World Bank: {dataset_name}: {data_source_if_known}.",
+      "commercial_use_status": "permitted_for_default_cc_by_4_0_datasets_subject_to_metadata_and_additional_terms",
+      "third_party_distribution_status": "permission_required_or_additional_terms_if_metadata_identifies_third_party_data",
+      "operational_release_gate": "not_applicable_not_integrated",
+      "summary": "World Bank summary terms permit commercial and noncommercial use under CC BY 4.0 unless dataset/indicator metadata indicates otherwise. Attribution must include the Bank and data provider and be propagated to downstream sublicensees. Third-party datasets may carry separate restrictions.",
+      "references": [
+        "https://data.worldbank.org/summary-terms-of-use",
+        "https://datacatalog.worldbank.org/public-licenses"
+      ],
+      "license_name": "Creative Commons Attribution 4.0 International (CC BY 4.0) default for World Bank-produced datasets; dataset/indicator exceptions apply",
+      "license_url": "https://data.worldbank.org/summary-terms-of-use"
+    }
+  },
+  "audit_summary": {
+    "configured_series_total": 150,
+    "configured_providers": {
+      "bis": 7,
+      "cftc": 14,
+      "fred": 83,
+      "imf": 16,
+      "oecd": 16,
+      "yahoo": 14
+    },
+    "fred_series_api_metadata_reviewed": 83,
+    "fred_copyright_note_series": 10,
+    "fred_copyright_classifications_verified": 10,
+    "fred_series_without_copyright_word_in_api_notes": 73,
+    "fred_other_73_classification": "not verified; not marked public domain",
+    "worldbank_integrated": false,
+    "written_permissions_verified": 0,
+    "public_or_commercial_release_clearances_verified": 0
+  }
+}

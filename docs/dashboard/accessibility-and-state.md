@@ -83,3 +83,10 @@ tests exercise successful rendering and the failed-snapshot state using a small 
 Both test sets run in the repository CI workflow. They do not replace keyboard, screen-reader, responsive
 layout or browser testing. Those checks should be repeated after material UI
 changes.
+
+
+## Provider attribution and publication rights
+
+Provider cards keep ingestion freshness and legal/data-use rights as separate statuses. An available or fresh provider is not necessarily cleared for public display or redistribution. Each card exposes the provider's commercial-use and redistribution conditions, citation requirement, official terms link and the per-series citations included in the current snapshot. A citation marked incomplete is not presented as a complete attribution.
+
+The page reads this information from `data/provider_health.json`. The full provenance is available in `data/source_attribution.json`, while `data/publication_rights.json` contains the release decision used by the GitHub Pages deployment gate. The snapshot's derived values and composite lineage are also included in the macro-state and history exports.
