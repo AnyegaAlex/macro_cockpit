@@ -57,6 +57,22 @@ REGISTRY = Registry.model_validate(
     }
 )
 
+DFF_REGISTRY = Registry.model_validate(
+    {
+        "version": 1,
+        "sources": [
+            {
+                "source_id": "fred",
+                "name": "FRED",
+                "api_endpoint": "https://api.stlouisfed.org/fred",
+                "rate_limit_per_min": 120,
+            }
+        ],
+        "series": [_series("DFF", "percent", "D")],
+    }
+)
+
+
 FIXTURE_BY_CODE = {"PAYEMS": "payems_vintages.json", "UNRATE": "payems_vintages.json"}
 
 
@@ -589,6 +605,115 @@ async def test_valid_empty_vintage_commits_and_advances_cursor_on_resume(
     assert second_run.status == "succeeded"
     assert observation_vintages.count(VINTAGE_DATES[0]) == 1
     assert observation_vintages.count(VINTAGE_DATES[1]) == 5
+
+
+@pytest.mark.parametrize("failed_partition_start", ["1980-01-01", "2005-01-01"])
+async def test_dff_initial_vintage_partition_failure_is_atomic_and_retryable(
+    engine: AsyncEngine, make_client: Factory, failed_partition_start: str
+) -> None:
+    fail_partition = {"enabled": True}
+    observation_requests: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/series/vintagedates"):
+            realtime_start = request.url.params.get("realtime_start")
+            dates = ["2005-06-28"]
+            if realtime_start is not None:
+                dates = [value for value in dates if value >= realtime_start]
+            return httpx.Response(
+                200,
+                json={"count": len(dates), "offset": 0, "limit": 10_000, "vintage_dates": dates},
+            )
+
+        start = request.url.params["observation_start"]
+        end = request.url.params["observation_end"]
+        observation_requests.append((start, end))
+        if start == failed_partition_start and fail_partition["enabled"]:
+            return httpx.Response(503)
+        return httpx.Response(
+            200,
+            json={
+                "count": 1,
+                "offset": int(request.url.params["offset"]),
+                "limit": int(request.url.params["limit"]),
+                "observations": [{"date": start, "DFF_20050628": "1.25"}],
+            },
+        )
+
+    source = _source(make_client, handler, vintage_batch_size=1, max_attempts=1)
+    first = await run_source_sync(engine, source, DFF_REGISTRY, requested=["DFF"], today=TODAY)
+
+    assert first.status == "failed"
+    assert first.results[0].status == "failed"
+    assert (
+        await _scalar(engine, "SELECT count(*) FROM observation WHERE series_id = 'fred.DFF'") == 0
+    )
+    async with engine.connect() as conn:
+        batch = (
+            await conn.execute(
+                text(
+                    "SELECT batch_key, status, rows_fetched, rows_inserted "
+                    "FROM ingestion_batch WHERE run_id = :run_id AND series_id = 'fred.DFF'"
+                ),
+                {"run_id": first.run_id},
+            )
+        ).one()
+        state = (
+            await conn.execute(
+                text(
+                    "SELECT last_vintage_date, provider_cursor FROM series_sync_state "
+                    "WHERE series_id = 'fred.DFF'"
+                )
+            )
+        ).one()
+    assert (batch.batch_key, batch.status, batch.rows_fetched, batch.rows_inserted) == (
+        "fred-vintages:2005-06-28:2005-06-28",
+        "failed",
+        0,
+        0,
+    )
+    assert state.last_vintage_date is None
+    assert state.provider_cursor == {}
+
+    fail_partition["enabled"] = False
+    resumed = await run_source_sync(engine, source, DFF_REGISTRY, requested=["DFF"], today=TODAY)
+    assert resumed.run_id == first.run_id
+    assert resumed.status == "succeeded"
+    assert resumed.results[0].rows_fetched == 52
+    assert resumed.results[0].rows_inserted == 52
+    assert (
+        await _scalar(engine, "SELECT count(*) FROM observation WHERE series_id = 'fred.DFF'") == 52
+    )
+    assert observation_requests.count(("1954-07-01", "1954-12-31")) == 2
+    failed_partition_end = "2005-06-28" if failed_partition_start == "2005-01-01" else "1980-12-31"
+    assert observation_requests.count((failed_partition_start, failed_partition_end)) == 2
+
+    async with engine.connect() as conn:
+        final_batch = (
+            await conn.execute(
+                text(
+                    "SELECT batch_key, status, rows_fetched, rows_inserted "
+                    "FROM ingestion_batch WHERE run_id = :run_id AND series_id = 'fred.DFF'"
+                ),
+                {"run_id": first.run_id},
+            )
+        ).one()
+        final_state = (
+            await conn.execute(
+                text(
+                    "SELECT last_vintage_date, provider_cursor FROM series_sync_state "
+                    "WHERE series_id = 'fred.DFF'"
+                )
+            )
+        ).one()
+    assert (
+        final_batch.batch_key,
+        final_batch.status,
+        final_batch.rows_fetched,
+        final_batch.rows_inserted,
+    ) == ("fred-vintages:2005-06-28:2005-06-28", "succeeded", 52, 52)
+    assert final_state.last_vintage_date == date(2005, 6, 28)
+    assert final_state.provider_cursor == {"last_vintage_date": "2005-06-28"}
 
 
 @pytest.mark.parametrize("series_code", ["DGS5", "DGS10"])

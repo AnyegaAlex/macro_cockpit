@@ -24,12 +24,13 @@ on:
           - all
         default: fred
       fred_series_scope:
-        description: "FRED ingestion scope (DGS5/DGS10 is an isolated controlled run)"
+        description: "FRED ingestion scope (DFF and DGS5/DGS10 are isolated controlled runs)"
         required: false
         type: choice
         options:
           - all_fred_series
           - dgs5_dgs10
+          - dff
         default: all_fred_series
       publish:
         description: "Deploy the completed static dashboard to GitHub Pages"
@@ -110,19 +111,21 @@ jobs:
             python -m app.main sync-all
           elif [ "$INGESTION_SOURCE" = "all" ]; then
             if [ "$FRED_SERIES_SCOPE" != "all_fred_series" ]; then
-              echo "::error::The DGS5/DGS10 scope requires ingestion_source=fred."
+              echo "::error::The selected FRED series scope requires ingestion_source=fred."
               exit 1
             fi
             python -m app.main sync-all
           elif [ "$INGESTION_SOURCE" = "fred" ]; then
             if [ "$FRED_SERIES_SCOPE" = "dgs5_dgs10" ]; then
               python -m app.main sync-fred --series DGS5 --series DGS10
+            elif [ "$FRED_SERIES_SCOPE" = "dff" ]; then
+              python -m app.main sync-fred --series DFF
             else
               python -m app.main sync-fred
             fi
           else
             if [ "$FRED_SERIES_SCOPE" != "all_fred_series" ]; then
-              echo "::error::The DGS5/DGS10 scope requires ingestion_source=fred."
+              echo "::error::The selected FRED series scope requires ingestion_source=fred."
               exit 1
             fi
             python -m app.main sync-all --source "$INGESTION_SOURCE"
