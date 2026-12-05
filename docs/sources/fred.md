@@ -1,36 +1,73 @@
 # Source: FRED / ALFRED
 
-Adapter: `apps/worker/app/sources/fred.py`. Endpoints:
+Adapter: `apps/worker/app/sources/fred.py`.
 
-- `series/vintagedates` to enumerate the actual dates when the series changed.
-- `series/observations` with `output_type=3` and `vintage_dates` to retrieve new and revised observations.
+FRED/ALFRED is the canonical provider-native vintage source. The adapter uses the FRED `series/vintagedates` endpoint to discover actual vintage dates and `series/observations` with `output_type=3` to retrieve new and revised observations for those vintages.
 
-## Retrieval strategy
+## General retrieval strategy
 
-1. Request the complete vintage-date list from `series/vintagedates`, using ascending order and pagination (up to 10,000 dates per page).
-2. Validate every returned date and the reported count.
-3. Split the dates into batches of 500. FRED documents a maximum of 2,000 vintage dates for JSON observations; the smaller batch also keeps GET URLs bounded.
-4. Request each batch from `series/observations` with `vintage_dates` and `output_type=3` (new and revised observations only). Paginate each response independently.
-5. FRED returns a wide vintage matrix. Each vintage value is in a dynamically named column, `SERIES_ID_YYYYMMDD` (with a leading underscore for series IDs beginning with a digit). The adapter converts those column names into tall rows and stores the exact suffix date as `vintage_date`.
-6. Exact duplicate rows across batches are removed before persistence.
+1. Enumerate the series' vintage dates in ascending order, paging the vintage-date endpoint and validating its dates and reported count.
+2. Compare discovered dates with the last successfully committed `last_vintage_date` cursor. Only newer vintages are scheduled.
+3. Create bounded parent batches. The normal maximum is 20 vintage dates per observations request. DFF is deliberately single-vintage; its initial vintage receives a special partitioned fetch described below.
+4. Request observations with the exact selected `vintage_dates` and `output_type=3`. Page each response independently.
+5. Convert FRED's wide vintage matrix columns (for example `SERIES_ID_YYYYMMDD`) into canonical rows with the exact date suffix as `vintage_date`.
+6. Validate the response, normalize values and preserve the source vintage before handing the complete parent batch to the ingestion pipeline.
 
-The adapter does not send a broad `realtime_start=1776-07-04` / `realtime_end=9999-12-31` observations request. It also does not split history into narrower real-time windows. FRED can clip `realtime_start` to a requested real-time window, which would assign an artificial vintage date to values already known before that window. The selected output type and exact vintage-date columns avoid that problem.
+The adapter does not use broad real-time date windows to manufacture vintage dates. FRED's real-time boundary behaviour can clip earlier-known values and produce misleading attribution.
 
-## Quirks and failure modes
+## Series-specific execution
 
-| Behaviour | Handling |
+| Series | Vintage batching | Observation pagination | Special handling |
+|---|---|---|---|
+| DGS5, DGS10 | Bounded multi-vintage batches, up to 20 vintages | 1,000 rows per page | Sparse `output_type=3` responses may end with a correctly offset empty page before FRED's reported full-series count; this is accepted only for these series after rows have been returned and the response offset matches the request. |
+| DFF | One vintage per parent batch | 1,000 rows per page | The first vintage, `2005-06-28`, is fetched in annual observation-date partitions. All partitions are combined before the original parent batch is returned. |
+| Other FRED series | Bounded multi-vintage batches, up to 20 vintages | Configured page limit, up to 100,000 | Standard wide-matrix normalization and pagination. |
+
+DGS5/DGS10 use the same parent-batch persistence and cursor mechanism as other FRED series. The series-specific page and sparse-response handling does not alter their vintage attribution.
+
+## DFF initial-vintage partitioning
+
+The initial DFF vintage is unusually large and previously timed out as a single observations request. Only this exact vintage is partitioned:
+
+- Vintage: `2005-06-28`.
+- Observation-date coverage: `1954-07-01` through `2005-06-28`.
+- Partitioning: calendar-year windows, including partial first and final years (52 windows in total).
+- Each request retains `series_id=DFF`, `output_type=3` and the exact `vintage_dates=2005-06-28`.
+- Later DFF vintages remain on the ordinary single-vintage request path.
+
+The partitions are an internal fetch strategy, not separate ingestion batches. The adapter collects and validates every page in every annual window before returning one combined result under the existing parent batch key:
+
+```text
+fred-vintages:2005-06-28:2005-06-28
+```
+
+The ingestion pipeline therefore sees one parent batch. Its observations, successful batch status and cursor advancement are committed through the existing transaction. If any partition fails, no partial result is returned for persistence; the parent batch fails and can be retried without advancing the cursor.
+
+## Validation and failure behaviour
+
+| Condition | Handling |
 |---|---|
-| More than 2,000 vintage dates exist | Enumerate dates first and retrieve observations in batches of 500. |
-| FRED returns a wide vintage matrix | Parse only columns matching the requested series ID and an eight-digit vintage date; normalize each value with that exact date. |
-| Vintage-date endpoint returns malformed dates or an inconsistent count while paging | Fail the series with `SourceError`; do not persist incomplete history. |
-| Observation response count differs between pages, or a page is empty before the count is reached | Fail the series with `SourceError`. |
-| `value` is the string `.` for missing data | Row skipped, counted in `rows_skipped_missing`. |
-| FRED reports an earliest tracked date later than the observation date for pre-vintage history | Store the vintage date as reported. Backtests using `as_of` before the first tracked date of a series get no data. |
-| Same key returned with a different value than stored | `VintageConflictError`. The series fails, other series continue, the run is marked failed. Nothing is overwritten. |
-| HTTP 429 or 5xx, transport errors | Retried up to 4 attempts with exponential backoff. |
-| HTTP 4xx other than 429 | Not retried. `error_message` from the body is included in the error. |
-| Request URLs contain the API key | Transport errors are re-raised without the original message. |
+| Vintage-date response is malformed or its count changes while paging | Fail the series; do not persist incomplete history. |
+| Observation count changes between pages, page offsets are inconsistent, or a required page is missing | Fail the parent batch. |
+| DFF partition contains a row outside its observation-date bounds or with the wrong vintage | Fail the complete initial-vintage parent batch. |
+| Duplicate `(obs_date, vintage_date)` keys appear across DFF partitions | Fail the complete parent batch. |
+| FRED returns `.` for a missing value | Skip the row and increment the missing-value counter. |
+| A stored key is returned with a different value | Raise `VintageConflictError`; never overwrite the existing observation. |
+| HTTP 429, 5xx or transport failure | Retry according to the adapter's bounded retry policy; a final failure leaves the batch eligible for retry. |
+| Other HTTP 4xx | Fail without retry; include the provider error detail without exposing the API key. |
 
-## Fixtures
+A failed parent batch must not advance the series cursor or leave partial observations from that batch.
 
-`apps/worker/tests/fixtures/fred/*.json` are synthetic and follow the normalized observations response format. They are not recorded from the live API. Adapter tests cover vintage-date discovery, bounded batching, wide-matrix normalization, pagination, retry behaviour, malformed responses, and preservation of the original vintage dates.
+## Operational scopes
+
+The manual research workflow supports these FRED scopes:
+
+- `all_fred_series`: the normal complete FRED registry selection.
+- `dgs5_dgs10`: only DGS5 and DGS10.
+- `dff`: only DFF.
+
+These scopes are for controlled operations. The scheduled `sync-all` path is not restricted to one of these manual scopes. See [the Actions runbook](../runbook/static-site-and-actions.md).
+
+## Fixtures and tests
+
+FRED fixtures under `apps/worker/tests/fixtures/fred/` are synthetic normalized response examples, not recordings of live provider payloads. Tests cover vintage discovery, bounded batching, wide-matrix normalization, pagination, retry behaviour, malformed responses, DGS sparse-page handling and DFF partition atomicity.
