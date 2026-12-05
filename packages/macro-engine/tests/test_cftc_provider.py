@@ -89,9 +89,7 @@ def test_fetch_combines_market_name_changes_and_returns_all_fourteen_series() ->
             datasets[dataset].append(_row(spec, "2022-02-01", "HISTORICAL CONTRACT NAME"))
             datasets[dataset].append(_row(spec, "2022-02-08", "CURRENT CONTRACT NAME"))
         else:
-            datasets[dataset].append(
-                _row(spec, "2026-12-01", f"{spec.market_contains} - EXCHANGE")
-            )
+            datasets[dataset].append(_row(spec, "2026-12-01", f"{spec.market_contains} - EXCHANGE"))
 
     provider, http = _provider(CFTC_SERIES, datasets)
     result = provider.fetch("test-run")
@@ -118,10 +116,7 @@ def test_fetch_combines_market_name_changes_and_returns_all_fourteen_series() ->
 
 def test_soc_data_pages_are_reconciled_across_offsets() -> None:
     spec = CftcSpec("tff", "TEST", "Test positioning", code="999999")
-    rows = [
-        _row(spec, f"2026-01-0{day}", "TEST - EXCHANGE")
-        for day in range(1, 4)
-    ]
+    rows = [_row(spec, f"2026-01-0{day}", "TEST - EXCHANGE") for day in range(1, 4)]
     provider, http = _provider((spec,), {"gpe5-46if": rows})
     provider.PAGE_SIZE = 2
 
@@ -162,9 +157,7 @@ def test_duplicate_report_date_for_same_contract_fails() -> None:
     provider, _ = _provider((spec,), {"gpe5-46if": rows})
 
     with pytest.raises(RuntimeError, match="duplicate report date"):
-        provider._series_from_markets(
-            {spec.code: rows}, spec, "test-run"
-        )
+        provider._series_from_markets({spec.code: rows}, spec, "test-run")
 
 
 def test_missing_position_field_fails_instead_of_silently_dropping_row() -> None:
