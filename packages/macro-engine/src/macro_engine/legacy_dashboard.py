@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Iterable, Protocol, Sequence
+from typing import Any, Callable, ClassVar, Iterable, Protocol, Sequence
 import numpy as np
 import pandas as pd
 import requests
@@ -1165,32 +1165,20 @@ class CftcSpec:
 class CftcProvider(_ScrubMixin):
     """CFTC Commitments of Traders via the official Socrata SODA API.
 
-    The legacy ZIP archives at www.cftc.gov/files/dea/history/ began
-    returning HTTP 403 for many automated clients (including macOS and
-    most cloud IPs) in 2026. The CFTC's Public Reporting Environment at
-    publicreporting.cftc.gov exposes the same datasets through a
-    keyless Socrata API — the supported programmatic path.
-
-    Dataset IDs (futures-only variants):
-        tff:    gpe5-46if  — Traders in Financial Futures
-        disagg: 72hh-3qpy  — Disaggregated futures-only
-
-    Socrata requires no API key for read queries. All numeric columns
-    arrive as strings and are cast to float during parsing.
+    Each registered series is pinned to its CFTC contract market code. Market
+    names are descriptive and may change over time, so all name variants for
+    one contract code are combined into one continuous report-date series.
     """
+
     name = "cftc"
     BASE = "https://publicreporting.cftc.gov/resource"
-
-    _DATASET_IDS: dict[str, str] = {
-        "tff":    "gpe5-46if",
-        "disagg": "72hh-3qpy",
-    }
+    PAGE_SIZE = 50_000
+    _DATASET_IDS: ClassVar[dict[str, str]] = {"tff": "gpe5-46if", "disagg": "72hh-3qpy"}
 
     def __init__(self, http: HttpClient, cache: Cache,
                  specs: Sequence[CftcSpec], cache_ttl: dict[str, int],
                  offline: bool = False) -> None:
-        self.http = http
-        self.cache = cache
+        self.http, self.cache = http, cache
         self.specs = list(specs)
         self.cache_ttl = cache_ttl
         self.offline = offline
@@ -1198,245 +1186,224 @@ class CftcProvider(_ScrubMixin):
     def fetch(self, run_id: str) -> ProviderResult:
         started = time.perf_counter()
         result = ProviderResult(provider=self.name)
-
-        # One Socrata query per report_type (2 total), then extract all
-        # specs of that type from the response. Much faster than per-spec
-        # queries and hits the same cache layer.
         by_type: dict[str, list[CftcSpec]] = {}
         for spec in self.specs:
             by_type.setdefault(spec.report_type, []).append(spec)
-
         for report_type, type_specs in by_type.items():
-            try:
-                rows = self._fetch_rows(report_type, type_specs, run_id)
-                if rows is None:
-                    result.errors.append(f"{report_type}: no data")
-                    continue
-
-                # Group rows by exact market name so each spec can pick
-                # the specific market it wants.
-                by_market: dict[str, list[dict[str, Any]]] = {}
-                for row in rows:
-                    name = str(row.get("market_and_exchange_names", "")).strip()
-                    if name:
-                        by_market.setdefault(name, []).append(row)
-
-                for spec in type_specs:
-                    s, diag = self._series_from_markets(by_market, spec, run_id)
-                    if s is not None:
-                        sid = (f"CFTC_{spec.report_type}_"
-                               f"{spec.label.replace(' ', '_')}")
-                        result.series[sid] = s
-                    else:
-                        result.errors.append(f"{spec.label}: {diag}")
-            except Exception as exc:  # noqa: BLE001
-                LOG.warning("cftc report_type failed", extra={
-                    "run_id": run_id, "provider": self.name,
-                    "series_id": report_type, "outcome": "error",
-                }, exc_info=exc)
-                result.errors.append(f"{report_type}: {exc}")
-
+            rows = self._fetch_rows(report_type, type_specs, run_id)
+            by_code: dict[str, list[dict[str, Any]]] = {}
+            for row in rows:
+                code = str(row.get("cftc_contract_market_code", "")).strip()
+                by_code.setdefault(code, []).append(row)
+            for spec in type_specs:
+                series, diagnostic = self._series_from_markets(by_code, spec, run_id)
+                if series is None:
+                    raise RuntimeError(f"CFTC {spec.label}: {diagnostic}")
+                result.series[f"CFTC_{spec.report_type}_{spec.label.replace(' ', '_')}"] = series
+        if len(result.series) != len(self.specs):
+            raise RuntimeError(
+                f"CFTC completeness failure: expected {len(self.specs)} series, "
+                f"received {len(result.series)}"
+            )
         result.duration_ms = (time.perf_counter() - started) * 1000.0
         LOG.info("provider done", extra={
             "run_id": run_id, "provider": self.name,
-            "metric": (f"series={len(result.series)} "
-                       f"errors={len(result.errors)}"),
-            "duration_ms": round(result.duration_ms, 1)})
+            "metric": f"series={len(result.series)} errors=0",
+            "duration_ms": round(result.duration_ms, 1),
+        })
         return result
 
     def _fetch_rows(self, report_type: str, type_specs: Sequence[CftcSpec],
-                run_id: str) -> list[dict[str, Any]] | None:
+                    run_id: str) -> list[dict[str, Any]]:
         dataset_id = self._DATASET_IDS.get(report_type)
         if not dataset_id:
             raise ValueError(f"unknown report_type: {report_type}")
-
-        key = (f"cftc:socrata:{report_type}:"
-            + "|".join(sorted(s.market_contains for s in type_specs)))
+        codes = [spec.code.strip() for spec in type_specs]
+        if any(not code for code in codes) or len(codes) != len(set(codes)):
+            raise ValueError(f"{report_type}: every CFTC series needs a unique contract code")
+        code_list = ", ".join(f"'{code}'" for code in sorted(codes))
+        where = f"cftc_contract_market_code IN ({code_list})"
+        # New cache namespace prevents stale name-filtered/truncated data reuse.
+        key = f"cftc:socrata:v2:{report_type}:{','.join(sorted(codes))}"
         cached = self.cache.get(key)
         if cached is not None:
+            if not isinstance(cached, list):
+                raise RuntimeError(f"{report_type}: invalid cached CFTC response")
             return cached
         if self.offline:
-            return None
-
-        patterns: list[str] = []
-        codes: list[str] = []
-        for spec in type_specs:
-            if spec.code:
-                codes.append(spec.code)
-            else:
-                needle = spec.market_contains.replace("'", "''")
-                patterns.append(f"market_and_exchange_names LIKE '%{needle}%'")
-
-        where_parts: list[str] = []
-        if patterns:
-            where_parts.append("(" + " OR ".join(patterns) + ")")
-        if codes:
-            quoted = ", ".join(f"'{c}'" for c in codes)
-            where_parts.append(f"cftc_contract_market_code IN ({quoted})")
-        if not where_parts:
-            return None
-
-        # Do NOT use $select here. Requesting the full row ensures the
-        # response contains whichever position columns the dataset
-        # actually has, regardless of schema drift.
-        params: dict[str, Any] = {
-        "$where": " OR ".join(where_parts),
-        # DESC ensures the newest rows are guaranteed present even if the
-        # WHERE clause matches more than $limit rows. The parser re-sorts
-        # ascending, so order doesn't affect correctness — only which
-        # rows survive truncation.
-        "$order": "report_date_as_yyyy_mm_dd DESC",
-        "$limit": 50000,
-        }
+            raise RuntimeError(f"{report_type}: CFTC response unavailable in offline mode")
 
         url = f"{self.BASE}/{dataset_id}.json"
-        r = self.http.get(url, params=params,
-                        headers={"Accept": "application/json"})
-        if r.status_code != 200:
+        headers = {"Accept": "application/json"}
+        position_fields = (
+            ("lev_money_positions_long", "lev_money_positions_short")
+            if report_type == "tff"
+            else ("m_money_positions_long_all", "m_money_positions_short_all")
+        )
+        selected_fields = ",".join((
+            "id",
+            "cftc_contract_market_code",
+            "market_and_exchange_names",
+            "report_date_as_yyyy_mm_dd",
+            *position_fields,
+        ))
+        count_response = self.http.get(
+            url, params={"$select": "count(*) as row_count", "$where": where},
+            headers=headers,
+        )
+        if count_response.status_code != 200:
             raise RuntimeError(
-                f"Socrata HTTP {r.status_code}: {r.text[:300]}")
-
+                f"Socrata count HTTP {count_response.status_code}: {count_response.text[:300]}"
+            )
         try:
-            rows = r.json()
-        except ValueError as exc:
+            expected_count = int(count_response.json()[0]["row_count"])
+        except (ValueError, TypeError, KeyError, IndexError):
+            raise RuntimeError(f"{report_type}: malformed Socrata count response") from None
+        if expected_count <= 0:
+            raise RuntimeError(f"{report_type}: Socrata returned zero matching rows")
+
+        rows: list[dict[str, Any]] = []
+        offset = 0
+        while offset < expected_count:
+            response = self.http.get(
+                url,
+                params={
+                    "$select": selected_fields,
+                    "$where": where,
+                    "$order": "report_date_as_yyyy_mm_dd ASC, id ASC",
+                    "$limit": self.PAGE_SIZE,
+                    "$offset": offset,
+                },
+                headers=headers,
+            )
+            if response.status_code != 200:
+                raise RuntimeError(
+                    f"Socrata page HTTP {response.status_code} at offset {offset}: "
+                    f"{response.text[:300]}"
+                )
+            try:
+                page = response.json()
+            except ValueError as exc:
+                raise RuntimeError(
+                    f"{report_type}: invalid Socrata JSON at offset {offset}"
+                ) from exc
+            if not isinstance(page, list) or not page:
+                raise RuntimeError(
+                    f"{report_type}: incomplete page at offset {offset}; "
+                    f"expected {expected_count}, received {len(rows)}"
+                )
+            if len(page) > self.PAGE_SIZE:
+                raise RuntimeError(f"{report_type}: Socrata exceeded requested page size")
+            rows.extend(page)
+            offset += len(page)
+            if len(page) < self.PAGE_SIZE and offset < expected_count:
+                raise RuntimeError(
+                    f"{report_type}: short page; expected {expected_count}, received {offset}"
+                )
+        if len(rows) != expected_count:
             raise RuntimeError(
-                f"invalid Socrata JSON: {r.text[:200]!r}") from exc
-
-        if not isinstance(rows, list) or not rows:
-            LOG.warning("cftc socrata empty", extra={
-                "run_id": run_id, "provider": self.name,
-                "series_id": report_type, "outcome": "empty",
-                "metric": f"where={params['$where']!r}"})
-            return None
-
+                f"{report_type}: count mismatch; expected {expected_count}, received {len(rows)}"
+            )
+        allowed_codes = set(codes)
+        for index, row in enumerate(rows):
+            if not isinstance(row, dict):
+                raise RuntimeError(f"{report_type}: malformed row at index {index}")
+            code = str(row.get("cftc_contract_market_code", "")).strip()
+            if code not in allowed_codes:
+                raise RuntimeError(f"{report_type}: unexpected contract code {code!r}")
+            if not str(row.get("report_date_as_yyyy_mm_dd", "")).strip():
+                raise RuntimeError(f"{report_type}: row for contract {code} has no report date")
         self.cache.set(key, rows, self.cache_ttl["W"])
+        LOG.info("cftc socrata rows reconciled", extra={
+            "run_id": run_id, "provider": self.name, "series_id": report_type,
+            "metric": f"rows={len(rows)} expected={expected_count} pages_complete=true",
+        })
         return rows
 
     def _series_from_markets(
-        self,
-        by_market: dict[str, list[dict[str, Any]]],
-        spec: CftcSpec,
-        run_id: str,
+        self, by_code: dict[str, list[dict[str, Any]]], spec: CftcSpec, run_id: str,
     ) -> tuple[Series | None, str]:
-        """Pick the correct market from the grouped rows and build a Series."""
-        # Filter to markets whose name passes token-matching.
-        candidates: list[tuple[str, list[dict[str, Any]]]] = []
-        for name, market_rows in by_market.items():
-            if not self._market_matches(spec.market_contains, name):
-                continue
-            if spec.code:
-                row_codes = {
-                    str(r.get("cftc_contract_market_code", "")).strip()
-                    for r in market_rows
-                }
-                if spec.code not in row_codes:
-                    continue
-            candidates.append((name, market_rows))
-
-        if not candidates:
-            return None, f"market name '{spec.market_contains}' not present"
-
-        if len(candidates) > 1:
-            # Prefer the candidate with the most recent observation.
-            # Row count alone fails when an old delisted market has
-            # more historical rows than the current active one.
-                        # Multiple markets can share the token pattern (Socrata carries
-            # historical variants under slightly different names). Row count
-            # is the wrong discriminator: a 1990-onwards variant always
-            # beats the current one on total rows. Prefer the candidate
-            # with the most recent observation.
-            def _latest_date(rows: list[dict[str, Any]]) -> str:
-                dates = [
-                    str(r.get("report_date_as_yyyy_mm_dd", ""))
-                    for r in rows
-                ]
-                non_empty = [d for d in dates if d and len(d) >= 10]
-                return max(non_empty) if non_empty else ""
-
-            candidates.sort(
-                key=lambda x: (_latest_date(x[1]), len(x[1])),
-                reverse=True,
-            )
-            LOG.warning("cftc multiple markets matched", extra={
-                "run_id": run_id, "provider": self.name,
-                "series_id": spec.label,
-                "metric": (f"chose={candidates[0][0]!r} "
-                           f"@ {_latest_date(candidates[0][1])}; "
-                           f"others={[(c[0], _latest_date(c[1])) for c in candidates[1:]]}")})
-
-        market_name, rows = candidates[0]
-
+        """Combine all descriptive market-name variants for one exact code."""
+        rows = by_code.get(spec.code, [])
+        if not rows:
+            return None, f"contract code {spec.code!r} returned no rows"
         observations: list[Observation] = []
+        seen_dates: set[datetime] = set()
+        market_names: set[str] = set()
         for row in rows:
             date_str = str(row.get("report_date_as_yyyy_mm_dd", "")).strip()
-            if not date_str:
-                continue
             try:
-                d = self._parse_date(date_str)
-            except (ValueError, TypeError):
-                continue
-
+                observation_date = self._parse_date(date_str)
+            except (ValueError, TypeError) as exc:
+                raise RuntimeError(f"{spec.label}: invalid report date {date_str!r}") from exc
+            if observation_date in seen_dates:
+                raise RuntimeError(
+                    f"{spec.label}: duplicate report date {observation_date.date()} "
+                    f"for contract {spec.code}"
+                )
+            seen_dates.add(observation_date)
+            market_name = str(row.get("market_and_exchange_names", "")).strip()
+            if market_name:
+                market_names.add(market_name)
             if spec.long_field and spec.short_field:
-                long_ = row.get(spec.long_field)
-                short_ = row.get(spec.short_field)
+                long_value, short_value = row.get(spec.long_field), row.get(spec.short_field)
             elif spec.report_type == "tff":
-                long_ = self._first_present(row, (
-                    "lev_money_positions_long_all",   # legacy
-                    "lev_money_positions_long",       # Socrata
+                long_value = self._first_present(row, (
+                    "lev_money_positions_long_all", "lev_money_positions_long",
                 ))
-                short_ = self._first_present(row, (
-                    "lev_money_positions_short_all",
-                    "lev_money_positions_short",
+                short_value = self._first_present(row, (
+                    "lev_money_positions_short_all", "lev_money_positions_short",
                 ))
             else:
-                long_ = self._first_present(row, (
-                    "m_money_positions_long_all",
-                    "m_money_positions_long",
+                long_value = self._first_present(row, (
+                    "m_money_positions_long_all", "m_money_positions_long",
                 ))
-                short_ = self._first_present(row, (
-                    "m_money_positions_short_all",
-                    "m_money_positions_short",
+                short_value = self._first_present(row, (
+                    "m_money_positions_short_all", "m_money_positions_short",
                 ))
-            if long_ in (None, "") or short_ in (None, ""):
-                continue
+            if long_value in (None, "") or short_value in (None, ""):
+                raise RuntimeError(
+                    f"{spec.label}: missing long/short position for {observation_date.date()}"
+                )
             try:
-                net = (float(str(long_).replace(",", ""))
-                       - float(str(short_).replace(",", "")))
-            except (ValueError, TypeError):
-                continue
-
-            observations.append(Observation(d, net))
-
-        if not observations:
-            return None, f"no observations for {market_name!r}"
-
-        observations.sort(key=lambda o: o.date)
-        return (
-            Series(
-                id=f"CFTC_{spec.label}", label=spec.label, frequency="W",
-                unit="contracts", source="CFTC", transform_hint="level",
-                values=observations),
-            f"{market_name} ({len(observations)} obs)")
+                net_position = (
+                    float(str(long_value).replace(",", ""))
+                    - float(str(short_value).replace(",", ""))
+                )
+            except (ValueError, TypeError) as exc:
+                raise RuntimeError(
+                    f"{spec.label}: invalid long/short position for {observation_date.date()}"
+                ) from exc
+            if not np.isfinite(net_position):
+                raise RuntimeError(
+                    f"{spec.label}: non-finite net position for {observation_date.date()}"
+                )
+            observations.append(Observation(observation_date, net_position))
+        observations.sort(key=lambda observation: observation.date)
+        series = Series(
+            id=f"CFTC_{spec.label}", label=spec.label, frequency="W",
+            unit="contracts", source="CFTC", transform_hint="level", values=observations,
+        )
+        diagnostic = (
+            f"code={spec.code} rows={len(observations)} markets={len(market_names)} "
+            f"names={sorted(market_names)}"
+        )
+        LOG.info("cftc contract series reconciled", extra={
+            "run_id": run_id, "provider": self.name, "series_id": spec.label,
+            "metric": diagnostic,
+        })
+        return series, diagnostic
 
     @staticmethod
-    def _first_present(row: dict[str, Any],
-                       keys: Sequence[str]) -> Any:
-        """Return the first non-empty value among `keys` in `row`.
-
-        Socrata and the legacy ZIP archives use different column names
-        for the same field (e.g. lev_money_positions_long_all vs
-        lev_money_positions_long). This helper makes the parser
-        resilient to that drift without requiring schema detection.
-        """
-        for k in keys:
-            v = row.get(k)
-            if v not in (None, ""):
-                return v
+    def _first_present(row: dict[str, Any], keys: Sequence[str]) -> Any:
+        for key in keys:
+            value = row.get(key)
+            if value not in (None, ""):
+                return value
         return None
 
     @staticmethod
     def _parse_date(raw: str) -> datetime:
-        """Parse CFTC date formats. Socrata uses ISO (YYYY-MM-DD)."""
         raw = raw.strip()
         if len(raw) == 6 and raw.isdigit():
             return datetime.strptime(raw, "%y%m%d")
@@ -1447,26 +1414,6 @@ class CftcProvider(_ScrubMixin):
         if "/" in raw:
             return datetime.strptime(raw[:10], "%m/%d/%Y")
         raise ValueError(f"unrecognized CFTC date: {raw!r}")
-    @staticmethod
-    def _market_matches(needle: str, market: str) -> bool:
-        """Token-subset matching; tolerant of punctuation and abbreviations.
-
-        Splits both strings into lowercase alphanumeric tokens and checks
-        that every token of `needle` is present in `market`. Common aliases
-        are collapsed (u.s. → us, years → yr, etc.).
-        """
-        def toks(s: str) -> set[str]:
-            cleaned = "".join(c if c.isalnum() else " " for c in s.lower())
-            return {t for t in cleaned.split() if t}
-
-        wanted = toks(needle)
-        if not wanted:
-            return False
-        aliases = {"u.s": "us", "u.s.": "us", "yrs": "yr", "years": "yr"}
-        wanted = {aliases.get(t, t) for t in wanted}
-        have = toks(market)
-        have = {aliases.get(t, t) for t in have}
-        return wanted.issubset(have)
 # ---- OECD SDMX --------------------------------------------------------------
 # Verified: dataflow DSD_STES@DF_CLI (Composite Leading Indicators).
 class OecdProvider(_ScrubMixin):
@@ -3068,24 +3015,21 @@ YAHOO_SERIES: tuple[YahooSpec, ...] = (
 # Verified CFTC reports: TFF (fut_fin_txt) + Disaggregated (fut_disagg_txt).
 CFTC_SERIES: tuple[CftcSpec, ...] = (
     # TFF = Traders in Financial Futures. Leveraged Money net position.
-    # Codes are intentionally sparse: if the code is wrong, the whole
-    # spec fails, so we rely on the market-name substring where it is
-    # unambiguous and only pin a code when the name is too broad.
-    CftcSpec("tff", "E-MINI S&P 500",         "SPX positioning",   code="13874A"),
-    CftcSpec("tff", "UST 10Y NOTE",           "UST10Y positioning"),
-    CftcSpec("tff", "EURO FX",                "EUR positioning"),
-    CftcSpec("tff", "JAPANESE YEN",           "JPY positioning"),
+    CftcSpec("tff", "E-MINI S&P 500", "SPX positioning", code="13874A"),
+    CftcSpec("tff", "UST 10Y NOTE", "UST10Y positioning", code="043602"),
+    CftcSpec("tff", "EURO FX", "EUR positioning", code="099741"),
+    CftcSpec("tff", "JAPANESE YEN", "JPY positioning", code="097741"),
     # Disaggregated = Managed Money net position.
-    CftcSpec("disagg", "GOLD",                "Gold positioning"),
-    CftcSpec("disagg", "SILVER",              "Silver positioning"),
-    CftcSpec("disagg", "WTI",          "WTI positioning", code="067651"),
-    CftcSpec("disagg", "COPPER",       "Copper positioning", code="085692"),
-    CftcSpec("tff", "UST 2Y NOTE",   "UST2Y positioning"),
-    CftcSpec("tff", "UST 5Y NOTE",   "UST5Y positioning"),
-    CftcSpec("tff", "UST BOND",      "UST Bond positioning"),
-    CftcSpec("tff", "ULTRA UST 10Y", "Ultra UST 10Y positioning"),
-    CftcSpec("tff", "ULTRA UST BOND","Ultra UST Bond positioning"),
-    CftcSpec("tff", "MICRO 10 YEAR YIELD", "Micro 10Y Yield positioning"),
+    CftcSpec("disagg", "GOLD", "Gold positioning", code="088691"),
+    CftcSpec("disagg", "SILVER", "Silver positioning", code="084691"),
+    CftcSpec("disagg", "WTI", "WTI positioning", code="067651"),
+    CftcSpec("disagg", "COPPER", "Copper positioning", code="085692"),
+    CftcSpec("tff", "UST 2Y NOTE", "UST2Y positioning", code="042601"),
+    CftcSpec("tff", "UST 5Y NOTE", "UST5Y positioning", code="044601"),
+    CftcSpec("tff", "UST BOND", "UST Bond positioning", code="020601"),
+    CftcSpec("tff", "ULTRA UST 10Y", "Ultra UST 10Y positioning", code="043607"),
+    CftcSpec("tff", "ULTRA UST BOND", "Ultra UST Bond positioning", code="020604"),
+    CftcSpec("tff", "MICRO 10 YEAR YIELD", "Micro 10Y Yield positioning", code="04360Y"),
 )
 
 # Verified OECD CLI dataflow: DSD_STES@DF_CLI.
