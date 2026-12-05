@@ -28,6 +28,18 @@ jobs:
       - name: shellcheck
         run: shellcheck scripts/ops/*.sh
 
+  dashboard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check dashboard JavaScript
+        run: |
+          node --check site/assets/app.js
+          node --test site/tests/dashboard.test.js
+
   python:
     runs-on: ubuntu-24.04
     strategy:

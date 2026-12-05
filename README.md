@@ -13,7 +13,7 @@ The canonical implementation is on `main`. The current repository contains:
 - A FRED/ALFRED adapter that preserves provider vintage dates, uses bounded vintage batches, and supports controlled DGS5/DGS10 and DFF ingestion scopes.
 - A CFTC adapter that identifies markets by contract code, combines historical market-name variants, and reconciles paginated responses before accepting the provider fetch.
 - A Yahoo Finance adapter that uses exchange-local trading dates, deduplicates same-session timestamps, requests ten years of daily history and enforces a minimum five-year rolling-window sample.
-- A migrated macro research engine and a static, read-only research site built from the canonical observation store.
+- A migrated macro research engine and a static, read-only research site built from the canonical observation store, with accessible chart data, explicit loading/failure states and direct export access.
 - GitHub Actions workflows for CI, controlled research builds, backups and operational checks.
 
 **Production validation is incremental.** DGS5 and DGS10 have completed a controlled production ingestion and independent database verification. The DFF initial-vintage partitioning implementation is merged and CI-validated; its controlled production run and post-run database verification are still pending. Do not interpret this status as approval to run every provider together.
@@ -32,7 +32,7 @@ The scheduled research workflow is gated by the `ENABLE_SCHEDULED_RESEARCH_RUNS`
 | `infra/migrations` | Alembic schema migrations |
 | `infra/sql` | Runtime database roles and grants |
 | `scripts/ops` | Backup and restore-drill scripts |
-| `site` | Static HTML, CSS and JavaScript frontend; generated data and reports are build outputs |
+| `site` | Static HTML, CSS and JavaScript frontend; generated data and reports are build outputs; dashboard behaviour is documented in `docs/dashboard/` |
 | `docs` | Architecture, source behaviour, migration records and operator runbooks |
 
 ### Data flow
@@ -117,6 +117,7 @@ The workflow's database guard expects an isolated research database endpoint and
 
 - [Data model](docs/architecture/data-model.md)
 - [Vintage and availability semantics](docs/architecture/vintage-semantics.md)
+- [Dashboard accessibility and state behaviour](docs/dashboard/accessibility-and-state.md)
 - [FRED / ALFRED source behaviour](docs/sources/fred.md)
 - [Yahoo Finance source behaviour](docs/sources/yahoo.md)
 - [BIS source behaviour](docs/sources/bis.md)
