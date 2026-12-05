@@ -1235,6 +1235,18 @@ class CftcProvider(_ScrubMixin):
 
         url = f"{self.BASE}/{dataset_id}.json"
         headers = {"Accept": "application/json"}
+        position_fields = (
+            ("lev_money_positions_long", "lev_money_positions_short")
+            if report_type == "tff"
+            else ("m_money_positions_long_all", "m_money_positions_short_all")
+        )
+        selected_fields = ",".join((
+            "id",
+            "cftc_contract_market_code",
+            "market_and_exchange_names",
+            "report_date_as_yyyy_mm_dd",
+            *position_fields,
+        ))
         count_response = self.http.get(
             url, params={"$select": "count(*) as row_count", "$where": where},
             headers=headers,
@@ -1256,6 +1268,7 @@ class CftcProvider(_ScrubMixin):
             response = self.http.get(
                 url,
                 params={
+                    "$select": selected_fields,
                     "$where": where,
                     "$order": "report_date_as_yyyy_mm_dd ASC, id ASC",
                     "$limit": self.PAGE_SIZE,
