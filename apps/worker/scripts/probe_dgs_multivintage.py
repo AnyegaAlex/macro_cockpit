@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+from bisect import bisect_left
 from datetime import date, datetime
 from typing import Any
 
@@ -13,7 +14,8 @@ import httpx
 BASE_URL = "https://api.stlouisfed.org/fred"
 SERIES = ("DGS5", "DGS10")
 BATCH_SIZES = (5, 10, 20)
-VINTAGE_LIMIT = 20
+VINTAGE_WINDOW_SIZE = 20
+HISTORICAL_WINDOW_START = "2006-02-03"
 VINTAGE_PAGE_LIMIT = 10_000
 OBSERVATION_PAGE_LIMIT = 1_000
 REQUEST_INTERVAL_SECONDS = 0.6
@@ -188,13 +190,22 @@ def main() -> int:
         probe = FredProbe(api_key, client)
         for series_code in SERIES:
             all_dates = probe.vintage_dates(series_code)
-            if len(all_dates) < VINTAGE_LIMIT:
+            historical_start = bisect_left(all_dates, HISTORICAL_WINDOW_START)
+            historical_dates = all_dates[historical_start : historical_start + VINTAGE_WINDOW_SIZE]
+            recent_dates = all_dates[-VINTAGE_WINDOW_SIZE:]
+            if (
+                len(historical_dates) < VINTAGE_WINDOW_SIZE
+                or len(recent_dates) < VINTAGE_WINDOW_SIZE
+            ):
                 raise ProbeError(
-                    f"Fewer than {VINTAGE_LIMIT} vintage dates available for {series_code}"
+                    f"Insufficient historical or recent vintage dates for {series_code}"
                 )
-            selected_dates = all_dates[-VINTAGE_LIMIT:]
+            selected_dates = sorted(set(historical_dates + recent_dates))
             baseline: dict[tuple[str, str], str] | None = None
-            print(f"{series_code}: comparing {len(selected_dates)} recent vintage dates")
+            print(
+                f"{series_code}: comparing {len(selected_dates)} vintage dates "
+                f"from the 2006 historical window and the recent window"
+            )
             for batch_size in BATCH_SIZES:
                 combined: dict[tuple[str, str], str] = {}
                 total = {"requests": 0, "pages": 0, "raw_rows": 0, "values": 0, "missing": 0}
