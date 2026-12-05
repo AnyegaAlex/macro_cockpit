@@ -35,8 +35,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from enum import Enum
+from math import isfinite
 from pathlib import Path
 from typing import Any, Callable, ClassVar, Iterable, Protocol, Sequence
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import numpy as np
 import pandas as pd
 import requests
@@ -605,13 +607,18 @@ def yahoo_series_key(symbol: str) -> str:
 
 
 class YahooProvider(_ScrubMixin):
-    """Free, keyless market data from Yahoo Finance's public chart API.
+    """Daily market history from Yahoo Finance's public chart API.
 
-    Replaces Stooq, whose CSV endpoint is now JavaScript-gated and
-    returns an HTML challenge for automated clients.
+    Yahoo timestamps identify exchange-local trading sessions, not UTC calendar
+    dates. Store one observation per exchange-local date and prefer the latest
+    timestamp when Yahoo returns more than one record for a session.
     """
+
     name = "yahoo"
     BASE = "https://query1.finance.yahoo.com/v8/finance/chart"
+    HISTORY_RANGE = "10y"
+    MIN_OBSERVATIONS = 1260  # Five years of daily observations for rolling research.
+    CACHE_VERSION = "v2"
 
     def __init__(self, http: HttpClient, cache: Cache,
                  specs: Sequence[YahooSpec], cache_ttl: dict[str, int],
@@ -626,10 +633,9 @@ class YahooProvider(_ScrubMixin):
         result = ProviderResult(provider=self.name)
         for spec in self.specs:
             try:
-                s = self._fetch_one(spec, run_id)
-                if s is not None:
-                    sid = yahoo_series_key(spec.symbol)
-                    result.series[sid] = s
+                series = self._fetch_one(spec, run_id)
+                if series is not None:
+                    result.series[yahoo_series_key(spec.symbol)] = series
                 else:
                     result.errors.append(f"{spec.symbol}: empty")
             except Exception as exc:  # noqa: BLE001
@@ -646,68 +652,116 @@ class YahooProvider(_ScrubMixin):
             "duration_ms": round(result.duration_ms, 1)})
         return result
 
+    @staticmethod
+    def _normalise_chart_result(result: dict[str, Any], symbol: str) -> list[dict[str, Any]]:
+        """Convert Yahoo chart bars to unique exchange-local daily observations."""
+        meta = result.get("meta") or {}
+        timezone_name = meta.get("exchangeTimezoneName")
+        if not isinstance(timezone_name, str) or not timezone_name:
+            raise RuntimeError(f"{symbol}: Yahoo response is missing exchangeTimezoneName")
+        try:
+            exchange_timezone = ZoneInfo(timezone_name)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise RuntimeError(f"{symbol}: invalid exchange timezone {timezone_name!r}") from None
+
+        timestamps = result.get("timestamp")
+        indicators = result.get("indicators") or {}
+        quote_sets = indicators.get("quote") or []
+        if not isinstance(timestamps, list) or not timestamps:
+            raise RuntimeError(f"{symbol}: Yahoo response contains no timestamps")
+        if not quote_sets or not isinstance(quote_sets[0], dict):
+            raise RuntimeError(f"{symbol}: Yahoo response is missing quote data")
+        closes = quote_sets[0].get("close")
+        if not isinstance(closes, list) or len(closes) != len(timestamps):
+            raise RuntimeError(f"{symbol}: Yahoo close array does not match timestamp count")
+
+        adjusted_sets = indicators.get("adjclose") or []
+        adjusted = adjusted_sets[0].get("adjclose") if adjusted_sets else None
+        if adjusted is not None and (
+            not isinstance(adjusted, list) or len(adjusted) != len(timestamps)
+        ):
+            raise RuntimeError(
+                f"{symbol}: Yahoo adjusted-close array does not match timestamp count"
+            )
+
+        # Yahoo can return a regular daily bar and a later same-session quote.
+        # Retain the latest valid timestamp for each exchange-local calendar date.
+        by_session: dict[date, tuple[int, float]] = {}
+        for index, raw_timestamp in enumerate(timestamps):
+            try:
+                timestamp = int(raw_timestamp)
+                value_raw = (
+                    adjusted[index]
+                    if adjusted is not None and adjusted[index] is not None
+                    else closes[index]
+                )
+                if value_raw is None:
+                    continue
+                value = float(value_raw)
+                if not isfinite(value) or value <= 0:
+                    raise ValueError("price must be finite and positive")
+                session_date = datetime.fromtimestamp(
+                    timestamp, tz=exchange_timezone
+                ).date()
+            except (OverflowError, OSError, TypeError, ValueError) as exc:
+                raise RuntimeError(
+                    f"{symbol}: invalid Yahoo observation at index {index}: {exc}"
+                ) from None
+
+            previous = by_session.get(session_date)
+            if previous is None or timestamp > previous[0]:
+                by_session[session_date] = (timestamp, value)
+
+        return [
+            {"date": session_date.isoformat(), "value": value}
+            for session_date, (_timestamp, value) in sorted(by_session.items())
+        ]
+
     def _fetch_one(self, spec: YahooSpec, run_id: str) -> Series | None:
-        key = f"yahoo:{spec.symbol}"
+        key = f"yahoo:{self.CACHE_VERSION}:{self.HISTORY_RANGE}:1d:{spec.symbol}"
         cached = self.cache.get(key)
         if cached is not None:
+            if not isinstance(cached, list):
+                raise RuntimeError(f"{spec.symbol}: malformed cached Yahoo response")
             raw = cached
         elif self.offline:
             return None
         else:
             url = f"{self.BASE}/{spec.symbol}"
-            r = self.http.get(
+            response = self.http.get(
                 url,
-                params={"range": "5y", "interval": "1d"},
+                params={"range": self.HISTORY_RANGE, "interval": "1d"},
                 headers={"Accept": "application/json"},
             )
-            if r.status_code != 200:
+            if response.status_code != 200:
                 raise RuntimeError(
-                    f"HTTP {r.status_code}: {r.text[:200]}")
+                    f"HTTP {response.status_code}: {response.text[:200]}")
             try:
-                payload = r.json()
+                payload = response.json()
             except ValueError as exc:
                 raise RuntimeError(
-                    f"invalid JSON: {r.text[:200]!r}") from exc
+                    f"invalid JSON: {response.text[:200]!r}") from exc
 
-            chart = (payload.get("chart") or {})
+            chart = payload.get("chart") or {}
             results = chart.get("result") or []
             if not results:
-                err = (chart.get("error") or {}).get("description", "no result")
-                raise RuntimeError(f"yahoo: {err}")
-            res = results[0]
-            timestamps = res.get("timestamp") or []
-            indicators = res.get("indicators") or {}
-            adj = (indicators.get("adjclose") or [{}])[0].get("adjclose") or []
-            quotes = (indicators.get("quote") or [{}])[0]
-            closes = quotes.get("close") or []
+                error = (chart.get("error") or {}).get("description", "no result")
+                raise RuntimeError(f"yahoo: {error}")
+            raw = self._normalise_chart_result(results[0], spec.symbol)
 
-            raw: list[dict[str, Any]] = []
-            for i, ts in enumerate(timestamps):
-                value = None
-                if i < len(adj) and adj[i] is not None:
-                    value = adj[i]
-                elif i < len(closes) and closes[i] is not None:
-                    value = closes[i]
-                if value is None:
-                    continue
-                try:
-                    d = datetime.fromtimestamp(int(ts), tz=timezone.utc)
-                    raw.append({"date": d.strftime("%Y-%m-%d"),
-                                "value": float(value)})
-                except (ValueError, TypeError, OSError):
-                    continue
-
-            if raw:
-                self.cache.set(key, raw, self.cache_ttl["D"])
-
-        if not raw:
-            return None
+        if len(raw) < self.MIN_OBSERVATIONS:
+            raise RuntimeError(
+                f"{spec.symbol}: only {len(raw)} unique daily observations; "
+                f"at least {self.MIN_OBSERVATIONS} required"
+            )
+        if cached is None and not self.offline:
+            self.cache.set(key, raw, self.cache_ttl.get("D", 6 * 3600))
         return Series(
             id=yahoo_series_key(spec.symbol),
             label=spec.label, frequency="D",
             unit=spec.unit, source="Yahoo", transform_hint="level",
-            values=[Observation(datetime.fromisoformat(o["date"]), o["value"])
-                    for o in raw])
+            values=[Observation(datetime.fromisoformat(item["date"]), float(item["value"]))
+                    for item in raw])
 
 # ---- BIS --------------------------------------------------------------------
 class BisProvider(_ScrubMixin):
