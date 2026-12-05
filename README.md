@@ -61,12 +61,12 @@ The registry currently defines six sources. Provider availability, permissions a
 |---|---|---|
 | FRED / ALFRED | Native FRED worker | Provider vintage |
 | Yahoo Finance | Ten-year daily history, exchange-local session dates and duplicate-session handling; controlled production validation pending | First observed |
-| BIS | Migrated adapter | First observed |
+| BIS | 2,000-observation SDMX request, explicit missing-status handling, weekday normalization, strict response reconciliation and 1,260-session minimum; production validation and commercial approval pending | First observed |
 | IMF | Migrated adapter; explicit enablement and access approval required | First observed |
 | CFTC | Contract-code identity, market-name history consolidation and count-reconciled pagination; controlled production validation pending | First observed |
 | OECD | Migrated adapter | First observed |
 
-FRED-specific retrieval details, including DGS5/DGS10 batching and DFF's exceptional first vintage, are documented in [FRED / ALFRED source notes](docs/sources/fred.md). CFTC contract identity, historical name changes, completeness checks and point-in-time limitations are documented in [CFTC source notes](docs/sources/cftc.md). Yahoo chart coverage, exchange-local date handling, cache behaviour and first-observed limitations are documented in [Yahoo Finance source notes](docs/sources/yahoo.md).
+FRED-specific retrieval details, including DGS5/DGS10 batching and DFF's exceptional first vintage, are documented in [FRED / ALFRED source notes](docs/sources/fred.md). CFTC contract identity, historical name changes, completeness checks and point-in-time limitations are documented in [CFTC source notes](docs/sources/cftc.md). Yahoo chart coverage, exchange-local date handling, cache behaviour and first-observed limitations are documented in [Yahoo Finance source notes](docs/sources/yahoo.md). BIS SDMX parsing, calendar normalization, source-methodology limitations and licensing status are documented in [BIS source notes](docs/sources/bis.md).
 
 ## Local development
 
@@ -119,6 +119,7 @@ The workflow's database guard expects an isolated research database endpoint and
 - [Vintage and availability semantics](docs/architecture/vintage-semantics.md)
 - [FRED / ALFRED source behaviour](docs/sources/fred.md)
 - [Yahoo Finance source behaviour](docs/sources/yahoo.md)
+- [BIS source behaviour](docs/sources/bis.md)
 - [Operator runbook](docs/runbook/README.md)
 - [Static research site and GitHub Actions runbook](docs/runbook/static-site-and-actions.md)
 - [TickMacros consolidation record](docs/migration/tickmacros-consolidation.md)
