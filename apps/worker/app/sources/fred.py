@@ -201,6 +201,31 @@ class FredSource(Source):
                 raise SourceError(f"FRED count for {source_code} changed while paging")
             if count == 0 and observations:
                 raise SourceError(f"FRED returned observations with count zero for {source_code}")
+            if (
+                not observations
+                and offset > 0
+                and source_code in {"DGS5", "DGS10"}
+                and page.get("offset") == offset
+                and pages
+            ):
+                # For these sparse output_type=3 responses, FRED's count can
+                # remain at the full series observation count after all new
+                # and revised rows have been paged. A correctly offset empty
+                # page marks the end of that sparse result set.
+                logger.info(
+                    "FRED sparse vintage results exhausted before reported count",
+                    extra={
+                        "series_id": source_code,
+                        "vintage_dates": vintage_dates,
+                        "request_offset": offset,
+                        "response_offset": page.get("offset"),
+                        "request_limit": page_limit,
+                        "reported_count": count,
+                        "returned_observation_count": 0,
+                        "previously_returned_observation_count": offset,
+                    },
+                )
+                return pages
             if source_code in {"DGS5", "DGS10"} and "2006-02-03" in vintage_dates:
                 logger.info(
                     "FRED targeted vintage response",
